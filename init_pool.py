@@ -2,13 +2,38 @@ import streamlit as st
 from streamlit_gsheets import GSheetsConnection
 import pandas as pd
 import itertools
-
-# 🔗 スプレッドシートのURL（ID組み込み済み）
-SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1p34mv6TbY0z_P0iGCWEP-fJ9TYtPUObtvNYWcK-sXKs/edit?usp=sharing"
+import hmac
 
 st.set_page_config(page_title="リーグ初期化ツール", layout="wide")
 st.title("⚾ リーグ初期化スクリプト (H&A・ホーム数完全均等版)")
 st.markdown("※ `team1` がホーム（後攻）、`team2` がアウェイ（先攻）として出力されます。")
+
+# このツールは match_pool を上書きするため、管理パスワード必須とする。
+# スプレッドシートURLはコードに書かず secrets.toml から読む。
+try:
+    _admin_password = st.secrets.get("admin_password", None)
+except Exception:
+    _admin_password = None
+
+if not _admin_password:
+    st.error("secrets.toml に admin_password が設定されていません。安全のため、このツールは使用できません。")
+    st.stop()
+
+if not st.session_state.get("authenticated", False):
+    entered = st.text_input("管理パスワードを入力してください", type="password")
+    if entered:
+        if hmac.compare_digest(str(entered), str(_admin_password)):
+            st.session_state["authenticated"] = True
+            st.rerun()
+        else:
+            st.error("パスワードが違います。")
+    st.stop()
+
+try:
+    SPREADSHEET_URL = st.secrets["connections"]["gsheets"]["spreadsheet"]
+except Exception:
+    st.error("secrets.toml の connections.gsheets.spreadsheet にスプレッドシートURLを設定してください。")
+    st.stop()
 
 # スプレッドシート接続
 conn = st.connection("gsheets", type=GSheetsConnection)

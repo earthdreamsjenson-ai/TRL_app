@@ -148,10 +148,9 @@ class GSheetsConnection(BaseConnection[gspread.Client]):
         except gspread.exceptions.WorksheetNotFound:
             ws = sh.add_worksheet(title=worksheet, rows="100", cols="20")
 
-        # Clear existing sheet content
-        ws.clear()
-
-        # Write data
+        # Write data in a single update. Do not clear the sheet first:
+        # if the write then fails, the previous data would be lost.
+        # resize=True shrinks the sheet to the new data size.
         set_with_dataframe(ws, data, include_index=False, resize=True)
 
         # Clear read caches to force fresh load on subsequent reads
