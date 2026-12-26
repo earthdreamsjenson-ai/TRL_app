@@ -121,11 +121,19 @@ def create_backup(prefix=None):
     return prefix
 
 def list_backups():
-    """バックアップのprefix一覧を新しい順に返す"""
-    try:
-        titles = conn.list_worksheets()
-    except Exception:
-        return []
+    """バックアップのprefix一覧を新しい順に返す。取得失敗時は例外を投げる。"""
+    # st.connection のラッパー経由でカスタムメソッドが見えない場合に備え、
+    # 実体オブジェクト側も探す
+    list_fn = getattr(conn, "list_worksheets", None)
+    if list_fn is None:
+        for attr in ("_connection", "_instance", "connection"):
+            inner = getattr(conn, attr, None)
+            if inner is not None and hasattr(inner, "list_worksheets"):
+                list_fn = inner.list_worksheets
+                break
+    if list_fn is None:
+        raise RuntimeError("シート一覧を取得する機能が見つかりませんでした。")
+    titles = list_fn()
     prefixes = set()
     for title in titles:
         for sheet_name in CORE_SHEETS + ["settings"]:
@@ -1520,7 +1528,11 @@ with tab6:
             st.rerun()
 
         st.markdown("---")
-        backups = list_backups()
+        try:
+            backups = list_backups()
+        except Exception as e:
+            backups = []
+            st.error(f"バックアップ一覧の取得に失敗しました: {e}")
         if not backups:
             st.info("バックアップはまだありません。")
         else:
