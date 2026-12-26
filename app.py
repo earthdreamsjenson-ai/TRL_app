@@ -60,6 +60,95 @@ def load_all_data():
 
 pool_df, sched_df, res_df, teams_df, grounds_df, ng_df, slots_df = load_all_data()
 
+# ==========================================
+# 1.2 シーズン設定（settingsシート、なければ既定値）
+# ==========================================
+CORE_SHEETS = ["match_pool", "schedule", "results", "teams", "grounds",
+               "unavailable_days", "available_slots"]
+DEFAULT_SETTINGS = {
+    "season_year": str(datetime.now().year),
+    "max_games_per_month": "2",
+    "target_month": "",  # 空なら「翌月」を対象月とする
+}
+
+def load_settings():
+    settings = dict(DEFAULT_SETTINGS)
+    try:
+        settings_df = conn.read(worksheet="settings", ttl=600)
+        if settings_df is not None and not settings_df.empty and "key" in settings_df.columns:
+            for _, row in settings_df.iterrows():
+                key = str(row.get("key", "")).strip()
+                if key:
+                    settings[key] = "" if pd.isna(row.get("value")) else str(row.get("value")).strip()
+    except Exception:
+        pass  # settingsシートがなくても既定値で動く（後方互換）
+    return settings
+
+def save_settings(settings):
+    settings_df = pd.DataFrame(
+        [{"key": k, "value": v} for k, v in settings.items()]
+    )
+    conn.update(worksheet="settings", data=settings_df)
+
+SETTINGS = load_settings()
+try:
+    MAX_GAMES_PER_MONTH = max(1, int(float(SETTINGS.get("max_games_per_month", "2"))))
+except (TypeError, ValueError):
+    MAX_GAMES_PER_MONTH = 2
+
+# ==========================================
+# 1.3 バックアップ／復元
+# ==========================================
+def current_dataframes():
+    return {
+        "match_pool": pool_df, "schedule": sched_df, "results": res_df,
+        "teams": teams_df, "grounds": grounds_df,
+        "unavailable_days": ng_df, "available_slots": slots_df,
+    }
+
+def create_backup(prefix=None):
+    """全シートを backup_YYYYMMDD_HHMMSS_<sheet> としてコピーし、prefixを返す"""
+    if prefix is None:
+        prefix = "backup_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    for sheet_name, df in current_dataframes().items():
+        conn.update(worksheet=f"{prefix}_{sheet_name}", data=df.copy())
+    try:
+        settings_df = conn.read(worksheet="settings", ttl=0)
+        if settings_df is not None and not settings_df.empty:
+            conn.update(worksheet=f"{prefix}_settings", data=settings_df)
+    except Exception:
+        pass
+    return prefix
+
+def list_backups():
+    """バックアップのprefix一覧を新しい順に返す"""
+    try:
+        titles = conn.list_worksheets()
+    except Exception:
+        return []
+    prefixes = set()
+    for title in titles:
+        for sheet_name in CORE_SHEETS + ["settings"]:
+            suffix = "_" + sheet_name
+            if title.startswith("backup_") and title.endswith(suffix):
+                prefixes.add(title[: -len(suffix)])
+    return sorted(prefixes, reverse=True)
+
+def restore_backup(prefix):
+    """指定バックアップから全シートを復元する。復元前に現状を自動バックアップする。"""
+    safety_prefix = create_backup()
+    restored = []
+    for sheet_name in CORE_SHEETS + ["settings"]:
+        try:
+            df = conn.read(worksheet=f"{prefix}_{sheet_name}", ttl=0)
+        except Exception:
+            continue
+        if df is None:
+            continue
+        conn.update(worksheet=sheet_name, data=df)
+        restored.append(sheet_name)
+    return safety_prefix, restored
+
 # 【重要】読み込み直後に型の不一致を解消
 # 文字列 "FALSE" を astype(bool) すると True になってしまうため、明示的に変換する
 def parse_bool_series(series):
@@ -364,7 +453,7 @@ def make_monthly_schedule(match_list, slots, ng_days_dict, team_far_dict, existi
             t1, t2 = match
             
             # 各種制約チェック
-            if team_monthly_counts[t1] >= 2 or team_monthly_counts[t2] >= 2:
+            if team_monthly_counts[t1] >= MAX_GAMES_PER_MONTH or team_monthly_counts[t2] >= MAX_GAMES_PER_MONTH:
                 continue
             if t1 in teams_playing_today or t2 in teams_playing_today:
                 continue
@@ -452,8 +541,13 @@ with tab1:
         select_team = st.selectbox("チーム名", ["選択してください"] + all_teams)
     with col_t2:
         today = datetime.now()
-        if today.month == 12: next_month_first = datetime(today.year + 1, 1, 1)
-        else: next_month_first = datetime(today.year, today.month + 1, 1)
+        # 設定で対象月が指定されていればそれを使い、なければ翌月を対象とする
+        configured_month = str(SETTINGS.get("target_month", "")).strip()
+        try:
+            next_month_first = datetime.strptime(configured_month, "%Y-%m")
+        except ValueError:
+            if today.month == 12: next_month_first = datetime(today.year + 1, 1, 1)
+            else: next_month_first = datetime(today.year, today.month + 1, 1)
         if next_month_first.month == 12: following_month_first = datetime(next_month_first.year + 1, 1, 1)
         else: following_month_first = datetime(next_month_first.year, next_month_first.month + 1, 1)
         
@@ -464,7 +558,7 @@ with tab1:
             curr += timedelta(days=1)
             
         select_ng_date = st.selectbox(
-            "次月NG日", 
+            "対象月のNG日",
             options=next_month_sundays,
             format_func=lambda x: x.strftime('%Y-%m-%d（日）')
         )
@@ -754,10 +848,10 @@ with tab2:
                     t2_has_match_today = ((target_month_scheduled['date'] == slot_date) & ((target_month_scheduled['team1'] == t2) | (target_month_scheduled['team2'] == t2))).any()
                 
                 warnings = []
-                if t1_existing_count >= 2:
-                    warnings.append(f"⚠️ {t1} はすでに {target_month_sched} に {t1_existing_count} 試合割り当てられています（月間最大2試合制限を超過します）。")
-                if t2_existing_count >= 2:
-                    warnings.append(f"⚠️ {t2} はすでに {target_month_sched} に {t2_existing_count} 試合割り当てられています（月間最大2試合制限を超過します）。")
+                if t1_existing_count >= MAX_GAMES_PER_MONTH:
+                    warnings.append(f"⚠️ {t1} はすでに {target_month_sched} に {t1_existing_count} 試合割り当てられています（月間最大{MAX_GAMES_PER_MONTH}試合制限を超過します）。")
+                if t2_existing_count >= MAX_GAMES_PER_MONTH:
+                    warnings.append(f"⚠️ {t2} はすでに {target_month_sched} に {t2_existing_count} 試合割り当てられています（月間最大{MAX_GAMES_PER_MONTH}試合制限を超過します）。")
                     
                 if t1_has_match_today:
                     warnings.append(f"⚠️ {t1} は {slot_date} にすでに別の試合があります（ダブルヘッダー禁止に違反します）。")
@@ -1323,7 +1417,20 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元"])
+
+    def validate_master_names(df, column, label):
+        """空欄・重複をチェックし、エラーメッセージのリストを返す"""
+        errors = []
+        if column not in df.columns:
+            return [f"{label}の列（{column}）がありません。"]
+        names = df[column].fillna("").astype(str).str.strip()
+        if (names == "").any():
+            errors.append(f"{label}が空欄の行があります。")
+        duplicated = names[names.duplicated(keep=False) & (names != "")].unique()
+        if len(duplicated) > 0:
+            errors.append(f"{label}が重複しています: {', '.join(duplicated)}")
+        return errors
     
     with m_tab1:
         # 型の再キャスト（エラー回避）
@@ -1336,8 +1443,14 @@ with tab6:
             "maps_url": st.column_config.TextColumn("GoogleMap URL")
         })
         if st.button("💾 グラウンドマスタを保存"):
-            conn.update(worksheet="grounds", data=edited_grounds_df.fillna(""))
-            st.rerun()
+            errors = validate_master_names(edited_grounds_df, "name", "グラウンド名")
+            if errors:
+                for e in errors:
+                    st.error(e)
+            else:
+                conn.update(worksheet="grounds", data=edited_grounds_df.fillna(""))
+                st.cache_data.clear()
+                st.rerun()
             
     with m_tab2:
         # 型の再キャスト（エラー回避）
@@ -1348,9 +1461,75 @@ with tab6:
             "allow_far": st.column_config.CheckboxColumn("遠方対応可否")
         })
         if st.button("💾 チームマスタを保存"):
-            conn.update(worksheet="teams", data=edited_teams_df.fillna(""))
-            st.rerun()
+            errors = validate_master_names(edited_teams_df, "team", "チーム名")
+            if errors:
+                for e in errors:
+                    st.error(e)
+            else:
+                conn.update(worksheet="teams", data=edited_teams_df.fillna(""))
+                st.cache_data.clear()
+                st.rerun()
 
     with m_tab3:
         st.subheader("📋 確保グラウンド枠の全履歴")
         st.dataframe(slots_df, width="stretch")
+
+    with m_tab4:
+        st.subheader("🗓️ シーズン設定")
+        st.caption("設定は settings シートに保存されます。シートがない場合は既定値で動作します。")
+        season_year_input = st.text_input("対象年（例: 2027）", value=SETTINGS.get("season_year", ""))
+        max_games_input = st.number_input(
+            "月間最大試合数（1チームあたり）", min_value=1, max_value=10,
+            value=MAX_GAMES_PER_MONTH, step=1,
+        )
+        target_month_input = st.text_input(
+            "対象月（YYYY-MM、空欄なら翌月を自動対象）",
+            value=SETTINGS.get("target_month", ""),
+        )
+        if st.button("💾 シーズン設定を保存", type="primary"):
+            errors = []
+            if not season_year_input.strip().isdigit():
+                errors.append("対象年は数字で入力してください。")
+            tm = target_month_input.strip()
+            if tm:
+                try:
+                    datetime.strptime(tm, "%Y-%m")
+                except ValueError:
+                    errors.append("対象月は YYYY-MM 形式で入力してください（例: 2027-04）。")
+            if errors:
+                for e in errors:
+                    st.error(e)
+            else:
+                new_settings = dict(SETTINGS)
+                new_settings["season_year"] = season_year_input.strip()
+                new_settings["max_games_per_month"] = str(int(max_games_input))
+                new_settings["target_month"] = tm
+                save_settings(new_settings)
+                st.cache_data.clear()
+                st.success("シーズン設定を保存しました。")
+                st.rerun()
+
+    with m_tab5:
+        st.subheader("💾 バックアップ／復元")
+        st.caption("全シートを backup_日時_シート名 として同じスプレッドシート内にコピーします。")
+        if st.button("📸 今すぐバックアップを作成", type="primary"):
+            with st.spinner("バックアップを作成中..."):
+                prefix = create_backup()
+            st.cache_data.clear()
+            st.success(f"バックアップを作成しました: {prefix}")
+            st.rerun()
+
+        st.markdown("---")
+        backups = list_backups()
+        if not backups:
+            st.info("バックアップはまだありません。")
+        else:
+            selected_backup = st.selectbox("復元するバックアップを選択", backups)
+            st.warning("復元すると現在のデータが上書きされます。復元の直前に、現在の状態も自動でバックアップされます。")
+            confirm_restore = st.checkbox("上書きして復元することに同意します。", key="confirm_restore")
+            if st.button("♻️ 選択したバックアップから復元", disabled=not confirm_restore):
+                with st.spinner("復元中..."):
+                    safety_prefix, restored = restore_backup(selected_backup)
+                st.cache_data.clear()
+                st.success(f"復元しました（{', '.join(restored)}）。復元前の状態は {safety_prefix} に保存されています。")
+                st.rerun()

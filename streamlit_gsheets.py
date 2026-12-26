@@ -123,6 +123,24 @@ class GSheetsConnection(BaseConnection[gspread.Client]):
         else:
             return _cached_read(self._instance, url, worksheet, spreadsheet_id)
 
+    def list_worksheets(self, spreadsheet: str = None, **kwargs):
+        """スプレッドシート内の全シート名を返す"""
+        url = spreadsheet
+        if not url:
+            secrets_dict = {}
+            if hasattr(self, "_secrets") and self._secrets:
+                secrets_dict = dict(self._secrets)
+            elif "connections" in st.secrets and "gsheets" in st.secrets["connections"]:
+                secrets_dict = dict(st.secrets["connections"]["gsheets"])
+            url = secrets_dict.get("spreadsheet")
+        if not url:
+            raise ValueError("スプレッドシートのURLが指定されていません。")
+        client = self._instance
+        if not client:
+            raise RuntimeError("gspreadが認証されていません。secretsのサービスアカウント情報を確認してください。")
+        sh = client.open_by_url(url)
+        return [ws.title for ws in sh.worksheets()]
+
     def update(self, worksheet: str = None, spreadsheet: str = None, data: pd.DataFrame = None, **kwargs):
         # Determine the spreadsheet URL
         url = spreadsheet
