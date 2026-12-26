@@ -4,10 +4,36 @@ import pandas as pd
 import random
 from datetime import datetime, timedelta
 import io
+import hmac
 from collections import Counter
 
 st.set_page_config(page_title="TRL日程管理", layout="wide")
 st.title("⚾ TRL日程管理")
+
+# ==========================================
+# 0. 管理パスワード認証
+# secrets.toml に admin_password を設定すると、アプリ全体に認証がかかる。
+# 未設定の場合は誰でも編集できてしまうため警告を表示する。
+# ==========================================
+def _get_admin_password():
+    try:
+        return st.secrets.get("admin_password", None)
+    except Exception:
+        return None
+
+_admin_password = _get_admin_password()
+if _admin_password:
+    if not st.session_state.get("authenticated", False):
+        entered = st.text_input("管理パスワードを入力してください", type="password")
+        if entered:
+            if hmac.compare_digest(str(entered), str(_admin_password)):
+                st.session_state["authenticated"] = True
+                st.rerun()
+            else:
+                st.error("パスワードが違います。")
+        st.stop()
+else:
+    st.warning("⚠️ 管理パスワードが未設定です。URLを知っている人は誰でもデータを編集できます。secrets.toml に admin_password を設定してください。")
 
 # サイドバーに配置する場合のコード例
 with st.sidebar:
@@ -35,10 +61,27 @@ def load_all_data():
 pool_df, sched_df, res_df, teams_df, grounds_df, ng_df, slots_df = load_all_data()
 
 # 【重要】読み込み直後に型の不一致を解消
+# 文字列 "FALSE" を astype(bool) すると True になってしまうため、明示的に変換する
+def parse_bool_series(series):
+    def _to_bool(v):
+        if isinstance(v, bool):
+            return v
+        if v is None:
+            return False
+        try:
+            if pd.isna(v):
+                return False
+        except (TypeError, ValueError):
+            pass
+        if isinstance(v, (int, float)):
+            return v != 0
+        return str(v).strip().lower() in ("true", "1", "yes", "y", "on", "はい", "可", "○")
+    return series.apply(_to_bool).astype(bool)
+
 if 'allow_far' in teams_df.columns:
-    teams_df['allow_far'] = teams_df['allow_far'].fillna(False).astype(bool)
+    teams_df['allow_far'] = parse_bool_series(teams_df['allow_far'])
 if 'is_far' in grounds_df.columns:
-    grounds_df['is_far'] = grounds_df['is_far'].fillna(False).astype(bool)
+    grounds_df['is_far'] = parse_bool_series(grounds_df['is_far'])
 if 'maps_url' in grounds_df.columns:
     grounds_df['maps_url'] = grounds_df['maps_url'].fillna("").astype(str)
 
@@ -1284,7 +1327,7 @@ with tab6:
     
     with m_tab1:
         # 型の再キャスト（エラー回避）
-        grounds_df["is_far"] = grounds_df["is_far"].fillna(False).astype(bool)
+        grounds_df["is_far"] = parse_bool_series(grounds_df["is_far"])
         grounds_df["maps_url"] = grounds_df["maps_url"].fillna("").astype(str)
         
         edited_grounds_df = st.data_editor(grounds_df, num_rows="dynamic", width="stretch", key="master_grounds_editor", column_config={
@@ -1298,7 +1341,7 @@ with tab6:
             
     with m_tab2:
         # 型の再キャスト（エラー回避）
-        teams_df["allow_far"] = teams_df["allow_far"].fillna(False).astype(bool)
+        teams_df["allow_far"] = parse_bool_series(teams_df["allow_far"])
         
         edited_teams_df = st.data_editor(teams_df, num_rows="dynamic", width="stretch", key="master_teams_editor", column_config={
             "team": st.column_config.TextColumn("チーム名", required=True),
