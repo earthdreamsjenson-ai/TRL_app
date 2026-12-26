@@ -118,29 +118,33 @@ def create_backup(prefix=None):
             conn.update(worksheet=f"{prefix}_settings", data=settings_df)
     except Exception:
         pass
+    # 一覧取得用に backup_index シートへ記録する
+    # （st.connection 経由ではシート一覧取得のカスタムメソッドが使えないため）
+    try:
+        index_df = conn.read(worksheet="backup_index", ttl=0)
+        if index_df is None or "prefix" not in index_df.columns:
+            index_df = pd.DataFrame(columns=["prefix", "created_at"])
+    except Exception:
+        index_df = pd.DataFrame(columns=["prefix", "created_at"])
+    if prefix not in index_df["prefix"].astype(str).tolist():
+        index_df = pd.concat(
+            [index_df, pd.DataFrame([{"prefix": prefix,
+                                      "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}])],
+            ignore_index=True,
+        )
+        conn.update(worksheet="backup_index", data=index_df)
     return prefix
 
 def list_backups():
-    """バックアップのprefix一覧を新しい順に返す。取得失敗時は例外を投げる。"""
-    # st.connection のラッパー経由でカスタムメソッドが見えない場合に備え、
-    # 実体オブジェクト側も探す
-    list_fn = getattr(conn, "list_worksheets", None)
-    if list_fn is None:
-        for attr in ("_connection", "_instance", "connection"):
-            inner = getattr(conn, attr, None)
-            if inner is not None and hasattr(inner, "list_worksheets"):
-                list_fn = inner.list_worksheets
-                break
-    if list_fn is None:
-        raise RuntimeError("シート一覧を取得する機能が見つかりませんでした。")
-    titles = list_fn()
-    prefixes = set()
-    for title in titles:
-        for sheet_name in CORE_SHEETS + ["settings"]:
-            suffix = "_" + sheet_name
-            if title.startswith("backup_") and title.endswith(suffix):
-                prefixes.add(title[: -len(suffix)])
-    return sorted(prefixes, reverse=True)
+    """バックアップのprefix一覧を新しい順に返す（backup_indexシート参照）"""
+    try:
+        index_df = conn.read(worksheet="backup_index", ttl=0)
+    except Exception:
+        return []
+    if index_df is None or index_df.empty or "prefix" not in index_df.columns:
+        return []
+    prefixes = [str(v).strip() for v in index_df["prefix"].tolist() if str(v).strip()]
+    return sorted(set(prefixes), reverse=True)
 
 def restore_backup(prefix):
     """指定バックアップから全シートを復元する。復元前に現状を自動バックアップする。"""
