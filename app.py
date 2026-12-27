@@ -47,7 +47,7 @@ with st.sidebar:
     if st.button("🔄 データを最新に更新"):
         st.cache_data.clear()
         st.rerun()
-    st.info("※スプレッドシートの内容を反映させるにはこのボタンを押してください。")
+    st.info("※反映するにはこのボタンを押してください。")
 
 # ==========================================
 # 1. Googleスプレッドシートからの全7シート読込
@@ -683,11 +683,11 @@ def make_monthly_schedule(match_list, slots, ng_days_dict, team_far_dict, existi
 # ==========================================
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📅 NG日登録", 
-    "🛠️ グラウンド枠・日程作成", 
-    "🏆 試合結果入力", 
-    "🏆 順位表・総当たり表",
-    "📊 残試合数確認",
-    "⚙️ マスタメンテ・データ確認"
+    "🛠️ グラウンド・日程", 
+    "🏆 結果入力", 
+    "🏆 順位・総当たり",
+    "📊 残試合",
+    "⚙️ マスタ"
 ])
 
 # --- タブ1: NG日登録 ---
@@ -732,17 +732,17 @@ with tab1:
             st.success(f"【{select_team}】の {target_month} のNG日を保存（上書き）しました！")
             st.rerun()
 
-    st.subheader("👀 NG日登録状況")
+    st.subheader("👀 登録状況")
     st.dataframe(ng_df, width="stretch")
 
 # --- タブ2: グラウンド枠登録 ＆ 日程自動作成 ---
 with tab2:
-    st.header("🛠️ グラウンド登録・日程作成")
+    st.header("🛠️ グラウンド・日程")
     
-    st.subheader("① グラウンド枠の登録")
+    st.subheader("① グラウンド枠")
     reg_mode = st.radio(
-        "登録モードを選択してください", 
-        ["1件ずつ登録", "まとめて登録", "テキストを直接貼り付けて登録", "CSVファイルから一括アップロード", "画像から登録（AI）"], 
+        "登録モード", 
+        ["1件ずつ登録", "まとめて登録", "テキスト貼り付け", "CSVアップロード", "画像から登録（AI）"], 
         index=4,
         horizontal=True
     )
@@ -774,7 +774,7 @@ with tab2:
                 st.rerun()
 
     elif reg_mode == "まとめて登録":
-        st.markdown("💡 **Excel等から複数行をコピー（Ctrl+C）し、下の表に貼り付け（Ctrl+V）が可能です。**")
+        st.markdown("💡 **Excelからコピーして貼り付けできます。**")
         input_template = pd.DataFrame(columns=["date", "slot", "ground_name"])
         edited_df = st.data_editor(
             input_template, 
@@ -808,8 +808,8 @@ with tab2:
                 st.success(f"🎉 {len(valid_df)} 件のグラウンド枠をまとめて保存しました！")
                 st.rerun()
 
-    elif reg_mode == "テキストを直接貼り付けて登録":
-        st.markdown("💡 **カンマ区切りのテキストをそのまま貼り付けて一括登録できます。**")
+    elif reg_mode == "テキスト貼り付け":
+        st.markdown("💡 **CSVテキストを貼り付けて登録できます。**")
         default_example = "日,時間,施設名\n2026/07/05,12:00-15:00,額田G\n2026/07/05,15:00-18:00,額田G\n2026/07/12,12:00-15:00,三百田公園G"
         
         bulk_text = st.text_area(
@@ -852,7 +852,7 @@ with tab2:
                     st.error(f"🚨 テキストの解析中にエラーが発生しました。エラー詳細: {e}")
 
     elif reg_mode == "画像から登録（AI）":
-        st.markdown("💡 **施設予約システムの抽選結果スクリーンショットをアップロードすると、AIが「予約済の当選結果」だけを抽出します。**")
+        st.markdown("💡 **抽選結果の画像から、当選分だけをAIが抽出します。**")
         try:
             gemini_api_key = st.secrets.get("gemini_api_key", "")
         except Exception:
@@ -860,7 +860,7 @@ with tab2:
         if not gemini_api_key:
             st.warning("secrets.toml に gemini_api_key が設定されていません。Google AI StudioでAPIキーを発行し、StreamlitのSecretsに追加してください。")
         uploaded_images = st.file_uploader(
-            "スクリーンショットを選択（複数可）",
+            "画像を選択（複数可）",
             type=["png", "jpg", "jpeg"],
             accept_multiple_files=True,
         )
@@ -976,8 +976,8 @@ with tab2:
                     st.success(f"🎉 画像から {len(valid_df)} 件のグラウンド枠を登録しました！")
                     st.rerun()
 
-    elif reg_mode == "CSVファイルから一括アップロード":
-        st.markdown("💡 **以下のヘッダー（列名）を持つCSVファイルをアップロードしてください。**")
+    elif reg_mode == "CSVアップロード":
+        st.markdown("💡 **次のヘッダーのCSVをアップロードしてください。**")
         st.code("date,slot,ground_name\n2026-07-12,13:00-17:00,南明柄グラウンド")
         
         uploaded_file = st.file_uploader("CSVファイルを選択", type=["csv"])
@@ -1059,7 +1059,7 @@ with tab2:
                 st.error("❌ 条件（各チームのNG日や遠方制限など）が厳しく、マッチングする組み合わせが見つかりませんでした。枠を増やすか調整してください。")
 
     st.markdown("---")
-    st.subheader("③ 手動での試合割り当て（個別調整用）")
+    st.subheader("③ 手動割り当て")
     
     if pool_df.empty:
         st.info("対戦待ちプールに試合がありません。")
@@ -1176,7 +1176,7 @@ with tab2:
     
     if not target_month_scheduled.empty:
         st.markdown("---")
-        st.subheader("⚠️ 作成済み日程の削除・やり直し")
+        st.subheader("⚠️ 日程の削除")
         st.warning(f"現在、**{target_month_sched}** の作成済み試合が **{len(target_month_scheduled)}件** 登録されています。作成し直す場合は、一旦削除してください。")
         st.dataframe(target_month_scheduled[['date', 'slot', 'ground_name', 'team1', 'team2']], width="stretch", hide_index=True)
         
@@ -1208,14 +1208,14 @@ with tab2:
                 st.rerun()
 
     if not sched_df.empty:
-        st.subheader("🗓️ 確定スケジュール一覧")
+        st.subheader("🗓️ 確定日程")
         display_sched = sched_df.copy()
         display_sched['GoogleMap_URL'] = display_sched['ground_name'].map(ground_maps)
         st.dataframe(display_sched, width="stretch")
 
         # 📱 LINEグループ送信用のテキスト作成
         st.markdown("---")
-        st.subheader("📱 LINEグループ配信用テキスト生成")
+        st.subheader("📱 LINE用テキスト")
         
         line_sched = sched_df[sched_df['date'].astype(str).str.startswith(target_month_sched)].copy()
         
@@ -1266,7 +1266,7 @@ with tab2:
 # 4. 試合結果入力（タブ3）
 # ==========================================
 with tab3:
-    st.header("🏆 試合結果入力")
+    st.header("🏆 結果入力")
     if sched_df.empty:
         st.warning("確定した日程がありません。")
     else:
@@ -1402,7 +1402,7 @@ with tab3:
 
 # --- タブ4: 順位表・総当たり表 ---
 with tab4:
-    st.header("🏆 順位表・総当たり表")
+    st.header("🏆 順位・総当たり")
     
     # 試合結果データのパース
     processed_matches = get_processed_matches(sched_df, res_df)
@@ -1426,11 +1426,11 @@ with tab4:
     sub_tab1, sub_tab2, sub_tab3 = st.tabs([
         "🏆 リーグ別順位",
         "🌎 総合順位",
-        "📊 総当たり表 (マトリックス)"
+        "📊 総当たり表"
     ])
     
     with sub_tab1:
-        st.subheader("🏆 リーグ別順位表")
+        st.subheader("🏆 リーグ別順位")
         leagues = sorted(list(teams_df['league'].dropna().unique()))
         selected_league = st.selectbox("表示するリーグを選択してください", leagues, key="select_league")
         
@@ -1454,7 +1454,7 @@ with tab4:
         """, unsafe_allow_html=True)
 
     with sub_tab2:
-        st.subheader("🌎 総合順位表")
+        st.subheader("🌎 総合順位")
         st.dataframe(
             standings_display_df[['順位', 'チーム名', 'リーグ', '試合数', '勝', '敗', '分', '勝率', '得点', '失点', '得失点差']],
             width="stretch", hide_index=True
@@ -1468,7 +1468,7 @@ with tab4:
         """, unsafe_allow_html=True)
 
     with sub_tab3:
-        st.subheader("📊 全試合対戦総当たり表 (マトリックス)")
+        st.subheader("📊 総当たり表")
         st.markdown("""
         - **行が「ホームチーム（後攻）」**、**列が「アウェイチーム（先攻）」**となります。
         - リーグ内対戦（総当たり2回）は2箇所、インターリーグ（総当たり1回）は設定された1箇所のみ表示されます。
@@ -1664,11 +1664,11 @@ with tab4:
 
 # --- タブ5: 残試合数確認 ---
 with tab5:
-    st.header("📊 残試合数確認")
+    st.header("📊 残試合")
     st.subheader("🔥 未消化試合")
     st.dataframe(pool_df, width="stretch")
     
-    st.markdown("リーグ全体の残り試合数の集計状況です。")
+    st.markdown("リーグ全体の残試合数です。")
     today_str = datetime.now().strftime('%Y-%m-%d')
     remaining_data = []
     
@@ -1699,8 +1699,8 @@ with tab5:
 
 # --- タブ6: マスタメンテナンス ---
 with tab6:
-    st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
+    st.header("⚙️ マスタ")
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンド", "🏃 チーム", "📋 確保枠", "🗓️ シーズン設定", "💾 バックアップ／復元", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1847,12 +1847,12 @@ with tab6:
                 st.rerun()
 
     with m_tab3:
-        st.subheader("📋 確保グラウンド枠の全履歴")
+        st.subheader("📋 確保枠")
         st.dataframe(slots_df, width="stretch")
 
     with m_tab4:
         st.subheader("🗓️ シーズン設定")
-        st.caption("設定は settings シートに保存されます。シートがない場合は既定値で動作します。")
+        st.caption("設定はsettingsシートに保存されます。")
         season_year_input = st.text_input("対象年（例: 2027）", value=SETTINGS.get("season_year", ""))
         max_games_input = st.number_input(
             "月間最大試合数（1チームあたり）", min_value=1, max_value=10,
@@ -1888,7 +1888,7 @@ with tab6:
 
     with m_tab5:
         st.subheader("💾 バックアップ／復元")
-        st.caption("バックアップは危険な操作（プール書き込み・シーズン切り替え・復元）の前に自動で作成され、直近5世代が保持されます。ここでは復元と削除ができます。")
+        st.caption("バックアップは自動作成され、直近5世代を保持します。ここでは復元と削除ができます。")
         # 削除直後の再描画で一覧に残らないよう、削除済みをセッションで除外する
         deleted_prefixes = st.session_state.get("deleted_backup_prefixes", set())
         try:
@@ -1933,10 +1933,10 @@ with tab6:
                 st.session_state.pop("backup_flash", None)
     with m_tab7:
         st.subheader("🔄 シーズン切り替え")
-        st.caption("ステップ1で旧シーズンをアーカイブ・初期化し、ステップ2でチームマスタを整備して新シーズンの対戦プールを生成します。各ステップの実行前に自動でバックアップを作成します。")
+        st.caption("ステップ1で旧シーズンを保存・初期化し、ステップ2で新シーズンを開始します。実行前に自動バックアップします。")
         current_year = SETTINGS.get("season_year", "")
 
-        st.markdown("### ステップ1: アーカイブと初期化")
+        st.markdown("### ステップ1: 保存と初期化")
         archive_year = st.text_input("アーカイブするシーズン（年）", value=str(current_year), key="archive_year")
         st.markdown(
             f"- 現在の schedule / results / teams / match_pool を `archive_{archive_year}_*` として保存\n"
@@ -1961,8 +1961,8 @@ with tab6:
                 st.success(f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。")
 
         st.markdown("---")
-        st.markdown("### ステップ2: チームマスタ整備とプール生成")
-        st.caption("新シーズンに参加するチームを整備してください。参加しないチームは「有効」のチェックを外します。チーム名を変更すると旧シーズンの履歴と名前が一致しなくなるのでご注意ください。")
+        st.markdown("### ステップ2: チーム整備と開始")
+        st.caption("参加しないチームは「有効」を外してください。チーム名を変えると旧シーズンの履歴と一致しなくなります。")
         try:
             default_new_year = str(int(current_year) + 1)
         except Exception:
@@ -2065,7 +2065,7 @@ with tab6:
 
     with m_tab9:
         st.subheader("📝 操作履歴")
-        st.caption("バックアップ作成・削除、マスタ保存、プール書き込み、シーズン切り替えなどの記録です（直近500件）。")
+        st.caption("直近500件の操作記録です。")
         try:
             operation_log_df = conn.read(worksheet="operation_log", ttl=600)
         except Exception:
