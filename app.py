@@ -1987,6 +1987,9 @@ with tab6:
     with m_tab7:
         st.subheader("🔄 シーズン切り替え")
         st.caption("ステップ1で旧シーズンを保存・初期化し、ステップ2で新シーズンを開始します。実行前に自動バックアップします。")
+        switch_flash = st.session_state.pop("switch_flash", None)
+        if switch_flash:
+            st.success(switch_flash)
         current_year = SETTINGS.get("season_year", "")
 
         st.markdown("### ステップ1: 保存と初期化")
@@ -2011,7 +2014,8 @@ with tab6:
                         conn.update(worksheet=sheet_name, data=pd.DataFrame(columns=df.columns))
                     log_operation("シーズン切り替え ステップ1", f"{archive_year.strip()}年をアーカイブ・初期化")
                 st.cache_data.clear()
-                st.success(f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。")
+                st.session_state["switch_flash"] = f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。"
+                st.rerun()
 
         st.markdown("---")
         st.markdown("### ステップ2: チーム整備と開始")
@@ -2072,11 +2076,11 @@ with tab6:
                     save_settings(new_settings)
                     log_operation("シーズン切り替え ステップ2", f"{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
                 st.cache_data.clear()
-                st.success(
+                st.session_state["switch_flash"] = (
                     f"ステップ2が完了しました。{new_year}年シーズン（{league_label}、全{len(new_pool)}試合）を開始しました。"
                     f"実行前の状態は {backup_prefix} に保存されています。"
                 )
-                st.dataframe(new_summary, width="stretch", hide_index=True)
+                st.rerun()
 
     with m_tab8:
         st.subheader("📚 過去シーズン")
