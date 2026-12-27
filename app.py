@@ -1209,11 +1209,18 @@ with tab2:
     if not target_month_scheduled.empty:
         st.markdown("---")
         st.subheader("⚠️ 日程の削除")
-        st.warning(f"現在、**{target_month_sched}** の作成済み試合が **{len(target_month_scheduled)}件** 登録されています。作成し直す場合は、一旦削除してください。")
-        st.dataframe(target_month_scheduled[['date', 'slot', 'ground_name', 'team1', 'team2']], width="stretch", hide_index=True)
-        
-        confirm_delete = st.checkbox("上記日程を削除し、試合ペアを対戦プールに戻し、グラウンド枠を「未割り当て」に戻すことに同意します。", key="confirm_delete_month")
-        if st.button("🗑️ この月の日程を削除してやり直す", type="primary", disabled=not confirm_delete):
+        st.warning(f"現在、**{target_month_sched}** の作成済み試合が **{len(target_month_scheduled)}件** 登録されています。削除する試合を選んでください。")
+        delete_candidates = target_month_scheduled[['id', 'date', 'slot', 'ground_name', 'team1', 'team2']].copy()
+        delete_candidates.insert(0, "削除", False)
+        edited_delete = st.data_editor(
+            delete_candidates, width="stretch", hide_index=True,
+            disabled=["id", "date", "slot", "ground_name", "team1", "team2"],
+            key="delete_schedule_editor",
+        )
+        selected_delete_ids = edited_delete.loc[edited_delete["削除"], "id"].tolist()
+        target_month_scheduled = target_month_scheduled[target_month_scheduled["id"].isin(selected_delete_ids)]
+        confirm_delete = st.checkbox("選択した日程を削除し、試合ペアを対戦プールに戻し、グラウンド枠を「未割り当て」に戻すことに同意します。", key="confirm_delete_month")
+        if st.button(f"🗑️ 選択した{len(selected_delete_ids)}件を削除する", type="primary", disabled=not confirm_delete or not selected_delete_ids):
             with st.spinner("削除処理を実行中..."):
                 # 1. 試合をプールに戻す
                 returned_matches = target_month_scheduled[['team1', 'team2']].copy()
