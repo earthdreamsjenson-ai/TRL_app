@@ -159,10 +159,11 @@ def delete_backup(prefix):
     # 接続クラスを直接インスタンス化して呼ぶ
     direct_conn = GSheetsConnection("gsheets")
     deleted = direct_conn.delete_worksheets(titles)
-    index_df = conn.read(worksheet="backup_index", ttl=0)
+    # backup_index の記録も消す。キャッシュの影響を避けるため直接接続で読み書きする
+    index_df = direct_conn.read(worksheet="backup_index", ttl=0)
     if index_df is not None and "prefix" in index_df.columns:
         index_df = index_df[index_df["prefix"].astype(str).str.strip() != prefix]
-        conn.update(worksheet="backup_index", data=index_df)
+        direct_conn.update(worksheet="backup_index", data=index_df)
     return deleted
 
 def restore_backup(prefix):
