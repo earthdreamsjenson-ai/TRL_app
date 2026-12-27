@@ -1258,7 +1258,6 @@ with tab2:
             line_sched = line_sched.sort_values(by=["date", "slot"])
             
             line_msg = f"【{display_month}月日程】\n"
-            line_msg += "日程担当の中山です。\n"
             line_msg += f"{display_month}月の日程連絡させていただきます。\n"
             line_msg += "※左に記載のチームがホームチームです\n\n"
             
@@ -1288,11 +1287,8 @@ with tab2:
                 line_msg += "\n"
             
             line_msg = line_msg.strip()
-            st.text_area(
-                "📋 以下のテキストエリアをクリックし、全選択（Ctrl+A / ⌘+A）してコピーしてください", 
-                value=line_msg, 
-                height=600#350
-            )
+            st.caption("📋 右上のボタンでコピーできます。")
+            st.code(line_msg, language=None)
 
 # ==========================================
 # 4. 試合結果入力（タブ3）
