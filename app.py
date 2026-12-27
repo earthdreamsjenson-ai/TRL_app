@@ -345,7 +345,7 @@ ground_maps = dict(zip(grounds_df['name'], grounds_df['maps_url']))
 def get_processed_matches(sched_df, res_df):
     processed = []
     res_dict = {}
-    if not res_df.empty:
+    if res_df is not None and not res_df.empty and 'id' in res_df.columns:
         res_dict = res_df.set_index('id').to_dict('index')
         
     for _, row in sched_df.iterrows():
