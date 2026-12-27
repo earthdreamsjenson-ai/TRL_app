@@ -1480,7 +1480,7 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1495,6 +1495,93 @@ with tab6:
             errors.append(f"{label}が重複しています: {', '.join(duplicated)}")
         return errors
     
+
+    def generate_match_pool(teams, cross_mode):
+        """チームマスタから対戦プールを生成する。
+        teams: team / league 列を持つDataFrame
+        cross_mode: 2リーグ時の方式 "1.5周"（リーグ内2回・リーグ間1回）/ "2周"（全て2回）
+        戻り値: (pool_df, summary_df, league_info)
+        """
+        import itertools
+        df = teams.copy()
+        df["team"] = df["team"].fillna("").astype(str).str.strip()
+        df = df[df["team"] != ""]
+        if "league" not in df.columns:
+            df["league"] = ""
+        df["league"] = df["league"].fillna("").astype(str).str.strip()
+        leagues = {}
+        for _, row in df.iterrows():
+            leagues.setdefault(row["league"], []).append(row["team"])
+        # league が空欄のみ、または1種類だけなら1リーグ制
+        named = {k: v for k, v in leagues.items() if k != ""}
+        if len(named) <= 1:
+            league_groups = [df["team"].tolist()]
+            league_label = "1リーグ制（総当たり2周）"
+        elif len(named) == 2:
+            league_groups = list(named.values())
+            if "" in leagues:
+                raise ValueError("league が空欄のチームがあります。全チームにリーグを設定してください。")
+            league_label = f"2リーグ制（{cross_mode}）"
+        else:
+            raise ValueError(f"リーグが3つ以上あります（{', '.join(named.keys())}）。1リーグ制か2リーグ制のみ対応しています。")
+
+        matches = []
+        # リーグ内: 総当たり2回（ホーム＆アウェイ入れ替え）
+        for group in league_groups:
+            for t1, t2 in itertools.combinations(group, 2):
+                matches.append({"team1": t1, "team2": t2})
+                matches.append({"team1": t2, "team2": t1})
+
+        if len(league_groups) == 2:
+            group_a, group_b = league_groups
+            if cross_mode == "2周":
+                for t_a in group_a:
+                    for t_b in group_b:
+                        matches.append({"team1": t_a, "team2": t_b})
+                        matches.append({"team1": t_b, "team2": t_a})
+            else:
+                # リーグ間1回: ホーム数が偏らないよう割り当てる
+                # リーグ内でのホーム数（各チームともリーグ内チーム数-1）を初期値にして全体で均す
+                home_count = {t: len(group_a) - 1 for t in group_a}
+                home_count.update({t: len(group_b) - 1 for t in group_b})
+                cross = []
+                pairs = [(a, b) for a in group_a for b in group_b]
+                # 対戦数が多い順に処理し、ホームが少ない方をホームにする
+                for a, b in pairs:
+                    if home_count[a] <= home_count[b]:
+                        cross.append([a, b])
+                        home_count[a] += 1
+                    else:
+                        cross.append([b, a])
+                        home_count[b] += 1
+                # 局所改善: ホーム数の偏りが減る入れ替えを繰り返す
+                def imbalance(counts):
+                    vals = list(counts.values())
+                    return max(vals) - min(vals)
+                improved = True
+                while improved and imbalance(home_count) > 1:
+                    improved = False
+                    for pair in cross:
+                        home, away = pair
+                        if home_count[home] - home_count[away] >= 2:
+                            home_count[home] -= 1
+                            home_count[away] += 1
+                            pair[0], pair[1] = away, home
+                            improved = True
+                for home, away in cross:
+                    matches.append({"team1": home, "team2": away})
+
+        pool_df = pd.DataFrame(matches, columns=["team1", "team2"])
+        summary_rows = []
+        for team in df["team"].tolist():
+            home = int((pool_df["team1"] == team).sum())
+            away = int((pool_df["team2"] == team).sum())
+            league_name = df.loc[df["team"] == team, "league"].iloc[0]
+            summary_rows.append({"チーム": team, "リーグ": league_name,
+                                 "試合数": home + away, "ホーム": home, "アウェイ": away})
+        summary_df = pd.DataFrame(summary_rows)
+        return pool_df, summary_df, league_label
+
     with m_tab1:
         # 型の再キャスト（エラー回避）
         grounds_df["is_far"] = parse_bool_series(grounds_df["is_far"])
@@ -1625,3 +1712,40 @@ with tab6:
                 else:
                     st.success(flash)
                 st.session_state.pop("backup_flash", None)
+    with m_tab6:
+        st.subheader("⚾ 対戦プール生成")
+        st.caption("チームマスタの league から1リーグ制／2リーグ制を自動判定して、match_pool を生成します。team1がホーム（後攻）、team2がアウェイ（先攻）です。")
+        st.dataframe(teams_df, width="stretch", hide_index=True)
+        cross_mode = st.radio(
+            "2リーグ制の場合の方式",
+            ["1.5周", "2周"],
+            horizontal=True,
+            help="1.5周: リーグ内2回・リーグ間1回 / 2周: 全ての対戦を2回",
+        )
+        if st.button("🔍 プレビューを生成", type="primary"):
+            try:
+                preview_pool, preview_summary, league_label = generate_match_pool(teams_df, cross_mode)
+                st.session_state["pool_preview"] = preview_pool
+                st.session_state["pool_preview_summary"] = preview_summary
+                st.session_state["pool_preview_label"] = league_label
+            except Exception as e:
+                st.session_state.pop("pool_preview", None)
+                st.error(f"生成できませんでした: {e}")
+
+        if "pool_preview" in st.session_state:
+            preview_pool = st.session_state["pool_preview"]
+            preview_summary = st.session_state["pool_preview_summary"]
+            st.markdown("---")
+            st.write(f"**{st.session_state.get('pool_preview_label', '')}** ／ 全{len(preview_pool)}試合")
+            st.dataframe(preview_summary, width="stretch", hide_index=True)
+            with st.expander("対戦一覧を見る"):
+                st.dataframe(preview_pool, width="stretch", hide_index=True)
+            st.warning("書き込むと現在の match_pool が上書きされます。書き込み前に自動でバックアップを作成します。日程（schedule）や結果（results）は変更されません。")
+            confirm_pool = st.checkbox("match_pool を上書きすることに同意します。", key="confirm_pool_write")
+            if st.button("💾 match_pool に書き込む", disabled=not confirm_pool):
+                with st.spinner("バックアップを作成して書き込み中..."):
+                    backup_prefix = create_backup()
+                    conn.update(worksheet="match_pool", data=preview_pool)
+                st.cache_data.clear()
+                st.session_state.pop("pool_preview", None)
+                st.success(f"書き込みました（全{len(preview_pool)}試合）。書き込み前の状態は {backup_prefix} に保存されています。")
