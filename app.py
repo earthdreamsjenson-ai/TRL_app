@@ -214,6 +214,51 @@ def restore_backup(prefix):
 
 # 【重要】読み込み直後に型の不一致を解消
 # 文字列 "FALSE" を astype(bool) すると True になってしまうため、明示的に変換する
+
+ARCHIVE_SHEETS = ["schedule", "results", "teams", "match_pool"]
+
+def list_archives():
+    """archive_index からアーカイブ済みシーズンの年リストを返す"""
+    try:
+        index_df = conn.read(worksheet="archive_index", ttl=0)
+    except Exception:
+        return []
+    if index_df is None or index_df.empty or "year" not in index_df.columns:
+        return []
+    years = [str(y).strip() for y in index_df["year"].dropna().tolist() if str(y).strip()]
+    return sorted(set(years), reverse=True)
+
+def archive_current_season(year, dataframes):
+    """現在の schedule/results/teams/match_pool を archive_YYYY_* として保存する"""
+    for sheet_name in ARCHIVE_SHEETS:
+        df = dataframes.get(sheet_name)
+        if df is not None:
+            conn.update(worksheet=f"archive_{year}_{sheet_name}", data=df)
+    # archive_index に記録（同じ年があれば上書き扱いで重複させない）
+    try:
+        index_df = conn.read(worksheet="archive_index", ttl=0)
+        if index_df is None or "year" not in index_df.columns:
+            index_df = pd.DataFrame(columns=["year", "created_at"])
+    except Exception:
+        index_df = pd.DataFrame(columns=["year", "created_at"])
+    index_df = index_df[index_df["year"].astype(str).str.strip() != str(year)]
+    index_df = pd.concat([index_df, pd.DataFrame([{
+        "year": str(year),
+        "created_at": now_jst().strftime("%Y-%m-%d %H:%M:%S"),
+    }])], ignore_index=True)
+    conn.update(worksheet="archive_index", data=index_df)
+
+def load_archive(year):
+    """アーカイブ済みシーズンのデータを読み込む"""
+    data = {}
+    for sheet_name in ARCHIVE_SHEETS:
+        try:
+            data[sheet_name] = conn.read(worksheet=f"archive_{year}_{sheet_name}", ttl=0)
+        except Exception:
+            data[sheet_name] = pd.DataFrame()
+    return data
+
+
 def parse_bool_series(series):
     def _to_bool(v):
         if isinstance(v, bool):
@@ -1480,7 +1525,7 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6, m_tab7, m_tab8 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成", "🔄 シーズン切り替え", "📚 過去シーズン"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1749,3 +1794,96 @@ with tab6:
                 st.cache_data.clear()
                 st.session_state.pop("pool_preview", None)
                 st.success(f"書き込みました（全{len(preview_pool)}試合）。書き込み前の状態は {backup_prefix} に保存されています。")
+
+    with m_tab7:
+        st.subheader("🔄 シーズン切り替え")
+        st.caption("現在のシーズンをアーカイブして初期化し、新シーズンの対戦プールを生成します。実行前に自動でバックアップを作成します。")
+        current_year = SETTINGS.get("season_year", "")
+        col_a, col_b = st.columns(2)
+        with col_a:
+            archive_year = st.text_input("アーカイブするシーズン（年）", value=str(current_year), key="archive_year")
+        with col_b:
+            try:
+                default_new_year = str(int(current_year) + 1)
+            except Exception:
+                default_new_year = ""
+            new_year = st.text_input("新シーズン（年）", value=default_new_year, key="new_season_year")
+        switch_cross_mode = st.radio(
+            "新シーズンの方式（2リーグ制の場合）",
+            ["1.5周", "2周"],
+            horizontal=True,
+            key="switch_cross_mode",
+        )
+        st.markdown("**実行内容**")
+        st.markdown(
+            f"- 現在の schedule / results / teams / match_pool を `archive_{archive_year}_*` として保存\n"
+            f"- schedule / results / NG日 / 確保枠 を初期化（teams / grounds はそのまま）\n"
+            f"- チームマスタから新シーズンの match_pool を生成\n"
+            f"- シーズン設定の対象年を {new_year} に更新"
+        )
+        if archive_year.strip() in list_archives():
+            st.warning(f"{archive_year} 年のアーカイブは既に存在します。実行すると上書きされます。")
+        confirm_switch = st.checkbox("上記の内容でシーズン切り替えを実行することに同意します。", key="confirm_season_switch")
+        if st.button("🔄 シーズン切り替えを実行", type="primary", disabled=not confirm_switch):
+            if not archive_year.strip().isdigit() or not new_year.strip().isdigit():
+                st.error("年は数字で入力してください。")
+            else:
+                with st.spinner("バックアップ・アーカイブ・初期化・プール生成を実行中..."):
+                    backup_prefix = create_backup()
+                    archive_current_season(archive_year.strip(), current_dataframes())
+                    # 初期化（列だけ残して空にする）
+                    for sheet_name, df in [("schedule", sched_df), ("results", res_df),
+                                           ("unavailable_days", ng_df),
+                                           ("available_slots", slots_df)]:
+                        conn.update(worksheet=sheet_name, data=pd.DataFrame(columns=df.columns))
+                    new_pool, new_summary, league_label = generate_match_pool(teams_df, switch_cross_mode)
+                    conn.update(worksheet="match_pool", data=new_pool)
+                    new_settings = dict(SETTINGS)
+                    new_settings["season_year"] = new_year.strip()
+                    new_settings["target_month"] = ""
+                    save_settings(new_settings)
+                st.cache_data.clear()
+                st.success(
+                    f"シーズン切り替えが完了しました。{archive_year}年をアーカイブし、"
+                    f"{new_year}年シーズン（{league_label}、全{len(new_pool)}試合）を開始しました。"
+                    f"実行前の状態は {backup_prefix} に保存されています。"
+                )
+                st.dataframe(new_summary, width="stretch", hide_index=True)
+
+    with m_tab8:
+        st.subheader("📚 過去シーズン")
+        archive_years = list_archives()
+        if not archive_years:
+            st.info("アーカイブ済みのシーズンはまだありません。")
+        else:
+            selected_year = st.selectbox("シーズンを選択", archive_years, key="archive_year_select")
+            archive_data = load_archive(selected_year)
+            arch_teams = archive_data.get("teams", pd.DataFrame())
+            arch_sched = archive_data.get("schedule", pd.DataFrame())
+            arch_res = archive_data.get("results", pd.DataFrame())
+            if arch_teams.empty or arch_sched.empty:
+                st.warning("このシーズンのデータが読み込めませんでした。")
+            else:
+                arch_matches = get_processed_matches(arch_sched, arch_res)
+                arch_team_list = arch_teams["team"].tolist()
+                arch_standings = pd.DataFrame(calculate_standings(arch_team_list, arch_matches))
+                if "league" in arch_teams.columns:
+                    league_map = dict(zip(arch_teams["team"], arch_teams["league"]))
+                    arch_standings["リーグ"] = arch_standings["team"].map(league_map)
+                display_cols = {
+                    "rank": "順位", "team": "チーム名", "played": "試合数",
+                    "wins": "勝", "losses": "敗", "draws": "分",
+                    "win_pct": "勝率", "goals_for": "得点",
+                    "goals_against": "失点", "goal_diff": "得失点差",
+                }
+                arch_display = arch_standings.rename(columns=display_cols)
+                cols = [c for c in ["順位", "チーム名", "リーグ", "試合数", "勝", "敗", "分", "勝率", "得点", "失点", "得失点差"] if c in arch_display.columns]
+                st.write(f"**{selected_year}年シーズン 順位表**")
+                st.dataframe(arch_display[cols], width="stretch", hide_index=True)
+                with st.expander("試合一覧を見る"):
+                    match_rows = [{
+                        "日付": m.get("date", ""), "ホーム": m["team1"], "アウェイ": m["team2"],
+                        "スコア": m.get("score", "-"), "状態": m.get("status", ""),
+                        "グラウンド": m.get("ground_name", ""),
+                    } for m in arch_matches]
+                    st.dataframe(pd.DataFrame(match_rows), width="stretch", hide_index=True)
