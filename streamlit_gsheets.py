@@ -193,7 +193,13 @@ class GSheetsConnection(BaseConnection[gspread.Client]):
         # Write data in a single update. Do not clear the sheet first:
         # if the write then fails, the previous data would be lost.
         # resize=True shrinks the sheet to the new data size.
-        set_with_dataframe(ws, data, include_index=False, resize=True)
+        if data is not None and data.empty and len(data.columns) > 0:
+            # 空データ（ヘッダーのみ）は set_with_dataframe が失敗する場合があるため手動で書く
+            ws.clear()
+            ws.update([list(data.columns)])
+            ws.resize(rows=1, cols=len(data.columns))
+        else:
+            set_with_dataframe(ws, data, include_index=False, resize=True)
 
         # Clear read caches to force fresh load on subsequent reads
         clear_all_caches()

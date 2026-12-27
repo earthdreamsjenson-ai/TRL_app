@@ -159,13 +159,11 @@ def delete_backup(prefix):
     # 接続クラスを直接インスタンス化して呼ぶ
     direct_conn = GSheetsConnection("gsheets")
     deleted = direct_conn.delete_worksheets(titles)
-    try:
-        index_df = conn.read(worksheet="backup_index", ttl=0)
-        if index_df is not None and "prefix" in index_df.columns:
-            index_df = index_df[index_df["prefix"].astype(str) != prefix]
-            conn.update(worksheet="backup_index", data=index_df)
-    except Exception:
-        pass
+    # backup_index の記録も消す。キャッシュの影響を避けるため直接接続で読み書きする
+    index_df = direct_conn.read(worksheet="backup_index", ttl=0)
+    if index_df is not None and "prefix" in index_df.columns:
+        index_df = index_df[index_df["prefix"].astype(str).str.strip() != prefix]
+        direct_conn.update(worksheet="backup_index", data=index_df)
     return deleted
 
 def restore_backup(prefix):
@@ -1554,11 +1552,16 @@ with tab6:
             st.rerun()
 
         st.markdown("---")
+        # 削除直後の再描画で一覧に残らないよう、削除済みをセッションで除外する
+        deleted_prefixes = st.session_state.get("deleted_backup_prefixes", set())
         try:
-            backups = list_backups()
+            backups = [b for b in list_backups() if b not in deleted_prefixes]
         except Exception as e:
             backups = []
             st.error(f"バックアップ一覧の取得に失敗しました: {e}")
+        flash = st.session_state.pop("backup_flash", None)
+        if flash:
+            st.success(flash)
         if not backups:
             st.info("バックアップはまだありません。")
         else:
@@ -1584,7 +1587,8 @@ with tab6:
                     try:
                         deleted = delete_backup(delete_target)
                         st.cache_data.clear()
-                        st.success(f"削除しました（{len(deleted)}シート）。")
+                        st.session_state.setdefault("deleted_backup_prefixes", set()).add(delete_target)
+                        st.session_state["backup_flash"] = f"{delete_target} を削除しました（{len(deleted)}シート）。"
                     except Exception as e:
-                        st.error(f"削除に失敗しました: {e}")
+                        st.session_state["backup_flash"] = f"削除に失敗しました: {e}"
                 st.rerun()
