@@ -1729,7 +1729,7 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタ")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンド", "🏃 チーム", "📋 確保枠", "🗓️ シーズン設定", "💾 バックアップ／復元", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab10, m_tab5, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンド", "🏃 チーム", "📋 確保枠", "🗓️ シーズン設定", "🏆 順位ルール", "💾 バックアップ／復元", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1891,23 +1891,6 @@ with tab6:
             "対象月（YYYY-MM、空欄なら翌月を自動対象）",
             value=SETTINGS.get("target_month", ""),
         )
-        st.markdown("**🏆 順位決定の優先順位**")
-        ranking_labels = {
-            "win_pct": "勝率", "wins": "勝ち数", "goal_diff": "得失点差",
-            "goals_for": "総得点", "goals_against": "失点の少なさ",
-            "losses": "負け数の少なさ", "draws": "引き分け数", "h2h": "直接対決",
-        }
-        current_ranking = [c for c in str(SETTINGS.get("ranking_order", "")).split(",") if c in ranking_labels]
-        ranking_inputs = []
-        for priority in range(1, 6):
-            options = ["なし"] + list(ranking_labels.values())
-            default_label = ranking_labels[current_ranking[priority - 1]] if priority - 1 < len(current_ranking) else "なし"
-            selected = st.selectbox(
-                f"優先{priority}", options, index=options.index(default_label),
-                key=f"ranking_priority_{priority}",
-            )
-            if selected != "なし":
-                ranking_inputs.append([k for k, v in ranking_labels.items() if v == selected][0])
         if st.button("💾 シーズン設定を保存", type="primary"):
             errors = []
             if not season_year_input.strip().isdigit():
@@ -1926,7 +1909,6 @@ with tab6:
                 new_settings["season_year"] = season_year_input.strip()
                 new_settings["max_games_per_month"] = str(int(max_games_input))
                 new_settings["target_month"] = tm
-                new_settings["ranking_order"] = ",".join(dict.fromkeys(ranking_inputs)) or "win_pct,wins,goal_diff,h2h"
                 save_settings(new_settings)
                 st.cache_data.clear()
                 log_operation("シーズン設定保存", f"対象年={season_year_input.strip()}, 月間最大={max_games_input}, 対象月={tm or '自動'}")
@@ -2109,6 +2091,34 @@ with tab6:
                         "グラウンド": m.get("ground_name", ""),
                     } for m in arch_matches]
                     st.dataframe(pd.DataFrame(match_rows), width="stretch", hide_index=True)
+
+    with m_tab10:
+        st.subheader("🏆 順位ルール")
+        st.caption("順位表の計算にだけ影響します。いつ変更しても大丈夫です。")
+        ranking_labels = {
+            "win_pct": "勝率", "wins": "勝ち数", "goal_diff": "得失点差",
+            "goals_for": "総得点", "goals_against": "失点の少なさ",
+            "losses": "負け数の少なさ", "draws": "引き分け数", "h2h": "直接対決",
+        }
+        current_ranking = [c for c in str(SETTINGS.get("ranking_order", "")).split(",") if c in ranking_labels]
+        ranking_inputs = []
+        for priority in range(1, 6):
+            options = ["なし"] + list(ranking_labels.values())
+            default_label = ranking_labels[current_ranking[priority - 1]] if priority - 1 < len(current_ranking) else "なし"
+            selected = st.selectbox(
+                f"優先{priority}", options, index=options.index(default_label),
+                key=f"ranking_priority_{priority}",
+            )
+            if selected != "なし":
+                ranking_inputs.append([k for k, v in ranking_labels.items() if v == selected][0])
+        if st.button("💾 順位ルールを保存", type="primary"):
+            new_settings = dict(SETTINGS)
+            new_settings["ranking_order"] = ",".join(dict.fromkeys(ranking_inputs)) or "win_pct,wins,goal_diff,h2h"
+            save_settings(new_settings)
+            st.cache_data.clear()
+            log_operation("順位ルール保存", new_settings["ranking_order"])
+            st.success("順位ルールを保存しました。")
+            st.rerun()
 
     with m_tab9:
         st.subheader("📝 操作履歴")
