@@ -1,0 +1,64 @@
+name: Keep Streamlit app awake
+
+on:
+  schedule:
+    # Every 6 hours (UTC). Streamlit Community Cloud sleeps after ~12h without traffic.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
+        run: |
+          pip install --quiet playwright
+          playwright install --with-deps chromium
+
+      - name: Visit app and wake it if sleeping
+        run: |
+          python - <<'PY'
+          import sys
+          from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+
+          URL = "https://trl-schedule.streamlit.app"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+
+              # If the app is sleeping, click the wake button.
+              wake = page.get_by_role("button", name="Yes, get this app back up!")
+              try:
+                  wake.wait_for(state="visible", timeout=10_000)
+                  print("App was sleeping; clicking wake button.")
+                  wake.click()
+              except PWTimeout:
+                  print("No sleep screen; app appears awake.")
+
+              # Wait until the app itself renders (password gate counts; we never log in).
+              try:
+                  page.locator('[data-testid="stApp"]').wait_for(state="visible", timeout=90_000)
+                  print("App screen is up.")
+              except PWTimeout:
+                  print("App screen did not appear in time.", file=sys.stderr)
+                  browser.close()
+                  sys.exit(1)
+
+              # Give the session a moment so the visit registers as traffic.
+              page.wait_for_timeout(5_000)
+              browser.close()
+          PY
