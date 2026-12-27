@@ -1762,15 +1762,7 @@ with tab6:
 
     with m_tab5:
         st.subheader("💾 バックアップ／復元")
-        st.caption("全シートを backup_日時（日本時間）_シート名 として同じスプレッドシート内にコピーします。")
-        if st.button("📸 今すぐバックアップを作成", type="primary"):
-            with st.spinner("バックアップを作成中..."):
-                prefix = create_backup()
-            st.cache_data.clear()
-            st.success(f"バックアップを作成しました: {prefix}")
-            st.rerun()
-
-        st.markdown("---")
+        st.caption("バックアップは危険な操作（プール書き込み・シーズン切り替え・復元）の前に自動で作成され、直近5世代が保持されます。ここでは復元と削除ができます。")
         # 削除直後の再描画で一覧に残らないよう、削除済みをセッションで除外する
         deleted_prefixes = st.session_state.get("deleted_backup_prefixes", set())
         try:
