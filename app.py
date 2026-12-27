@@ -1574,7 +1574,7 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1762,15 +1762,7 @@ with tab6:
 
     with m_tab5:
         st.subheader("💾 バックアップ／復元")
-        st.caption("全シートを backup_日時（日本時間）_シート名 として同じスプレッドシート内にコピーします。")
-        if st.button("📸 今すぐバックアップを作成", type="primary"):
-            with st.spinner("バックアップを作成中..."):
-                prefix = create_backup()
-            st.cache_data.clear()
-            st.success(f"バックアップを作成しました: {prefix}")
-            st.rerun()
-
-        st.markdown("---")
+        st.caption("バックアップは危険な操作（プール書き込み・シーズン切り替え・復元）の前に自動で作成され、直近5世代が保持されます。ここでは復元と削除ができます。")
         # 削除直後の再描画で一覧に残らないよう、削除済みをセッションで除外する
         deleted_prefixes = st.session_state.get("deleted_backup_prefixes", set())
         try:
@@ -1813,45 +1805,6 @@ with tab6:
                 else:
                     st.success(flash)
                 st.session_state.pop("backup_flash", None)
-    with m_tab6:
-        st.subheader("⚾ 対戦プール生成")
-        st.caption("チームマスタの league から1リーグ制／2リーグ制を自動判定して、match_pool を生成します。team1がホーム（後攻）、team2がアウェイ（先攻）です。")
-        st.dataframe(teams_df, width="stretch", hide_index=True)
-        cross_mode = st.radio(
-            "2リーグ制の場合の方式",
-            ["1.5周", "2周"],
-            horizontal=True,
-            help="1.5周: リーグ内2回・リーグ間1回 / 2周: 全ての対戦を2回",
-        )
-        if st.button("🔍 プレビューを生成", type="primary"):
-            try:
-                preview_pool, preview_summary, league_label = generate_match_pool(teams_df, cross_mode)
-                st.session_state["pool_preview"] = preview_pool
-                st.session_state["pool_preview_summary"] = preview_summary
-                st.session_state["pool_preview_label"] = league_label
-            except Exception as e:
-                st.session_state.pop("pool_preview", None)
-                st.error(f"生成できませんでした: {e}")
-
-        if "pool_preview" in st.session_state:
-            preview_pool = st.session_state["pool_preview"]
-            preview_summary = st.session_state["pool_preview_summary"]
-            st.markdown("---")
-            st.write(f"**{st.session_state.get('pool_preview_label', '')}** ／ 全{len(preview_pool)}試合")
-            st.dataframe(preview_summary, width="stretch", hide_index=True)
-            with st.expander("対戦一覧を見る"):
-                st.dataframe(preview_pool, width="stretch", hide_index=True)
-            st.warning("書き込むと現在の match_pool が上書きされます。書き込み前に自動でバックアップを作成します。日程（schedule）や結果（results）は変更されません。")
-            confirm_pool = st.checkbox("match_pool を上書きすることに同意します。", key="confirm_pool_write")
-            if st.button("💾 match_pool に書き込む", disabled=not confirm_pool):
-                with st.spinner("バックアップを作成して書き込み中..."):
-                    backup_prefix = create_backup()
-                    conn.update(worksheet="match_pool", data=preview_pool)
-                    log_operation("対戦プール書き込み", f"全{len(preview_pool)}試合")
-                st.cache_data.clear()
-                st.session_state.pop("pool_preview", None)
-                st.success(f"書き込みました（全{len(preview_pool)}試合）。書き込み前の状態は {backup_prefix} に保存されています。")
-
     with m_tab7:
         st.subheader("🔄 シーズン切り替え")
         st.caption("ステップ1で旧シーズンをアーカイブ・初期化し、ステップ2でチームマスタを整備して新シーズンの対戦プールを生成します。各ステップの実行前に自動でバックアップを作成します。")
@@ -1914,6 +1867,12 @@ with tab6:
             st.write(f"有効チーム {len(active_switch)}チーム（{summary_text}）")
             if (active_switch["league"].fillna("").astype(str).str.strip() == "").any() and league_counts.drop(labels=[""], errors="ignore").shape[0] >= 2:
                 st.warning("リーグ未設定の有効チームがあります。2リーグ制の場合は全チームにリーグを設定してください。")
+        try:
+            preview_pool, preview_summary, preview_label = generate_match_pool(edited_switch_teams, switch_cross_mode)
+            st.write(f"**プレビュー: {preview_label} ／ 全{len(preview_pool)}試合**")
+            st.dataframe(preview_summary, width="stretch", hide_index=True)
+        except Exception as e:
+            st.warning(f"プレビューを生成できません: {e}")
         confirm_step2 = st.checkbox("上記のチームマスタで新シーズンを開始することに同意します。", key="confirm_switch_step2")
         if st.button("⚾ ステップ2を実行（マスタ保存・プール生成）", type="primary", disabled=not confirm_step2):
             errors = validate_master_names(edited_switch_teams, "team", "チーム名")
