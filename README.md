@@ -39,6 +39,13 @@
 
 日程自動生成ロジックの仕様は `schedule_logic.md` を参照してください。
 
+## ファイル構成
+
+- `app.py`: アプリ本体
+- `streamlit_gsheets.py`: Googleスプレッドシート接続（読み書き）。`app.py` が使うため必須
+- `requirements.txt`: 依存パッケージ
+- `schedule_logic.md`: 日程自動作成ロジックの仕様
+
 ## セットアップ
 
 `.streamlit/secrets.toml` に以下を設定します（このファイルはGitにコミットしないでください）。Streamlit Community Cloudの場合は Settings → Secrets に設定します。
