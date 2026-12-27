@@ -166,6 +166,16 @@ def delete_backup(prefix):
         direct_conn.update(worksheet="backup_index", data=index_df)
     return deleted
 
+def _delete_backup_callback(prefix):
+    """削除ボタンのコールバック。再描画前に実行されるため一覧に残らない。"""
+    try:
+        deleted = delete_backup(prefix)
+        st.cache_data.clear()
+        st.session_state.setdefault("deleted_backup_prefixes", set()).add(prefix)
+        st.session_state["backup_flash"] = f"{prefix} を削除しました（{len(deleted)}シート）。"
+    except Exception as e:
+        st.session_state["backup_flash"] = f"削除に失敗しました: {e}"
+
 def restore_backup(prefix):
     """指定バックアップから全シートを復元する。復元前に現状を自動バックアップする。"""
     safety_prefix = create_backup()
@@ -1582,13 +1592,9 @@ with tab6:
                 f"{delete_target} を削除することに同意します（元に戻せません）。",
                 key="confirm_delete_backup",
             )
-            if st.button("🗑️ 選択したバックアップを削除", disabled=not confirm_delete_backup):
-                with st.spinner("削除中..."):
-                    try:
-                        deleted = delete_backup(delete_target)
-                        st.cache_data.clear()
-                        st.session_state.setdefault("deleted_backup_prefixes", set()).add(delete_target)
-                        st.session_state["backup_flash"] = f"{delete_target} を削除しました（{len(deleted)}シート）。"
-                    except Exception as e:
-                        st.session_state["backup_flash"] = f"削除に失敗しました: {e}"
-                st.rerun()
+            st.button(
+                "🗑️ 選択したバックアップを削除",
+                disabled=not confirm_delete_backup,
+                on_click=_delete_backup_callback,
+                args=(delete_target,),
+            )
