@@ -1475,10 +1475,22 @@ with tab4:
             width="stretch", hide_index=True
         )
         # 【追加】順位決定ルールのメモ
-        st.markdown("""
+        ranking_labels_map = {
+            "win_pct": "勝率", "wins": "勝ち数", "goal_diff": "得失点差",
+            "goals_for": "総得点", "goals_against": "失点の少なさ",
+            "losses": "負け数の少なさ", "draws": "引き分け数", "h2h": "直接対決",
+        }
+        ranking_rule_text = " ＞ ".join(
+            f"{i}. {ranking_labels_map[c]}"
+            for i, c in enumerate(
+                [c for c in str(SETTINGS.get("ranking_order", "")).split(",") if c in ranking_labels_map],
+                start=1,
+            )
+        )
+        st.markdown(f"""
         <div style="background-color: #f8f9fa; padding: 10px; border-radius: 5px; font-size: 0.85em; color: #5f6368;">
         <strong>【順位決定ルール】</strong><br>
-        1. 勝率 ＞ 2. 勝ち数 ＞ 3. 得失点差 ＞ 4. 直接対決
+        {ranking_rule_text}
         </div>
         """, unsafe_allow_html=True)
 
@@ -1489,10 +1501,22 @@ with tab4:
             width="stretch", hide_index=True
         )
         # 【追加】順位決定ルールのメモ
-        st.markdown("""
+        ranking_labels_map = {
+            "win_pct": "勝率", "wins": "勝ち数", "goal_diff": "得失点差",
+            "goals_for": "総得点", "goals_against": "失点の少なさ",
+            "losses": "負け数の少なさ", "draws": "引き分け数", "h2h": "直接対決",
+        }
+        ranking_rule_text = " ＞ ".join(
+            f"{i}. {ranking_labels_map[c]}"
+            for i, c in enumerate(
+                [c for c in str(SETTINGS.get("ranking_order", "")).split(",") if c in ranking_labels_map],
+                start=1,
+            )
+        )
+        st.markdown(f"""
         <div style="background-color: #f8f9fa; padding: 10px; border-radius: 5px; font-size: 0.85em; color: #5f6368;">
         <strong>【順位決定ルール】</strong><br>
-        1. 勝率 ＞ 2. 勝ち数 ＞ 3. 得失点差 ＞ 4. 直接対決
+        {ranking_rule_text}
         </div>
         """, unsafe_allow_html=True)
 
