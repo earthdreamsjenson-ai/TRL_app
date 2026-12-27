@@ -179,7 +179,7 @@ def create_backup(prefix=None, prune=True):
 def list_backups():
     """バックアップのprefix一覧を新しい順に返す（backup_indexシート参照）"""
     try:
-        index_df = conn.read(worksheet="backup_index", ttl=0)
+        index_df = conn.read(worksheet="backup_index", ttl=600)
     except Exception:
         return []
     if index_df is None or index_df.empty or "prefix" not in index_df.columns:
@@ -255,7 +255,7 @@ ARCHIVE_SHEETS = ["schedule", "results", "teams", "match_pool"]
 def list_archives():
     """archive_index からアーカイブ済みシーズンの年リストを返す"""
     try:
-        index_df = conn.read(worksheet="archive_index", ttl=0)
+        index_df = conn.read(worksheet="archive_index", ttl=600)
     except Exception:
         return []
     if index_df is None or index_df.empty or "year" not in index_df.columns:
@@ -288,7 +288,7 @@ def load_archive(year):
     data = {}
     for sheet_name in ARCHIVE_SHEETS:
         try:
-            data[sheet_name] = conn.read(worksheet=f"archive_{year}_{sheet_name}", ttl=0)
+            data[sheet_name] = conn.read(worksheet=f"archive_{year}_{sheet_name}", ttl=600)
         except Exception:
             data[sheet_name] = pd.DataFrame()
     return data
@@ -1941,7 +1941,7 @@ with tab6:
         st.subheader("📝 操作履歴")
         st.caption("バックアップ作成・削除、マスタ保存、プール書き込み、シーズン切り替えなどの記録です（直近500件）。")
         try:
-            operation_log_df = conn.read(worksheet="operation_log", ttl=0)
+            operation_log_df = conn.read(worksheet="operation_log", ttl=600)
         except Exception:
             operation_log_df = pd.DataFrame()
         if operation_log_df is None or operation_log_df.empty:
