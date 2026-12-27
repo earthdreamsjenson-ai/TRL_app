@@ -77,6 +77,13 @@ DEFAULT_SETTINGS = {
     "target_month": "",  # 空なら「翌月」を対象月とする
 }
 
+def normalize_int_str(value):
+    """スプレッドシートで数値化された値（例: 2026.0）を整数表記の文字列に戻す"""
+    text = "" if value is None else str(value).strip()
+    if text.endswith(".0") and text[:-2].lstrip("-").isdigit():
+        return text[:-2]
+    return text
+
 def load_settings():
     settings = dict(DEFAULT_SETTINGS)
     try:
@@ -85,11 +92,7 @@ def load_settings():
             for _, row in settings_df.iterrows():
                 key = str(row.get("key", "")).strip()
                 if key:
-                    raw_value = "" if pd.isna(row.get("value")) else str(row.get("value")).strip()
-                    # スプレッドシートで数値化された値（例: 2026.0）を整数表記に戻す
-                    if raw_value.endswith(".0") and raw_value[:-2].isdigit():
-                        raw_value = raw_value[:-2]
-                    settings[key] = raw_value
+                    settings[key] = "" if pd.isna(row.get("value")) else normalize_int_str(row.get("value"))
     except Exception:
         pass  # settingsシートがなくても既定値で動く（後方互換）
     return settings
@@ -229,7 +232,7 @@ def list_archives():
         return []
     if index_df is None or index_df.empty or "year" not in index_df.columns:
         return []
-    years = [str(y).strip() for y in index_df["year"].dropna().tolist() if str(y).strip()]
+    years = [normalize_int_str(y) for y in index_df["year"].dropna().tolist() if normalize_int_str(y)]
     return sorted(set(years), reverse=True)
 
 def archive_current_season(year, dataframes):
@@ -245,7 +248,7 @@ def archive_current_season(year, dataframes):
             index_df = pd.DataFrame(columns=["year", "created_at"])
     except Exception:
         index_df = pd.DataFrame(columns=["year", "created_at"])
-    index_df = index_df[index_df["year"].astype(str).str.strip() != str(year)]
+    index_df = index_df[index_df["year"].apply(normalize_int_str) != normalize_int_str(year)]
     index_df = pd.concat([index_df, pd.DataFrame([{
         "year": str(year),
         "created_at": now_jst().strftime("%Y-%m-%d %H:%M:%S"),
