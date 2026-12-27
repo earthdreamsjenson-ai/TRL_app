@@ -1944,7 +1944,28 @@ with tab6:
 
     with m_tab3:
         st.subheader("📋 確保枠")
-        st.dataframe(slots_df, width="stretch")
+        if slots_df.empty:
+            st.info("確保枠はありません。")
+        else:
+            slot_candidates = slots_df.copy()
+            slot_candidates.insert(0, "削除", False)
+            edited_slots = st.data_editor(
+                slot_candidates, width="stretch", hide_index=True,
+                disabled=[c for c in slot_candidates.columns if c != "削除"],
+                key="delete_slots_editor",
+            )
+            selected_slots = edited_slots[edited_slots["削除"]]
+            assigned_selected = selected_slots[selected_slots["status"] == "割り当て済み"] if "status" in selected_slots.columns else selected_slots.iloc[0:0]
+            if not assigned_selected.empty:
+                st.warning("割り当て済みの枠は削除できません。先に日程を削除してください。")
+            deletable_ids = selected_slots[selected_slots["status"] != "割り当て済み"]["id"].tolist() if "status" in selected_slots.columns else selected_slots["id"].tolist()
+            if st.button(f"🗑️ 選択した{len(deletable_ids)}件の枠を削除する", disabled=not deletable_ids):
+                updated_slots_df = slots_df[~slots_df["id"].isin(deletable_ids)]
+                conn.update(worksheet="available_slots", data=updated_slots_df)
+                log_operation("確保枠削除", f"{len(deletable_ids)}件")
+                st.cache_data.clear()
+                st.session_state["flash_message"] = f"確保枠を{len(deletable_ids)}件削除しました。"
+                st.rerun()
 
     with m_tab4:
         st.subheader("🗓️ シーズン設定")
