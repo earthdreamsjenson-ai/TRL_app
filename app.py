@@ -119,7 +119,26 @@ def current_dataframes():
         "unavailable_days": ng_df, "available_slots": slots_df,
     }
 
-def create_backup(prefix=None):
+def log_operation(action, detail=""):
+    """操作履歴を operation_log シートに記録する（失敗しても本処理は止めない）"""
+    try:
+        try:
+            log_df = conn.read(worksheet="operation_log", ttl=0)
+            if log_df is None or "timestamp" not in log_df.columns:
+                log_df = pd.DataFrame(columns=["timestamp", "action", "detail"])
+        except Exception:
+            log_df = pd.DataFrame(columns=["timestamp", "action", "detail"])
+        log_df = pd.concat([log_df, pd.DataFrame([{
+            "timestamp": now_jst().strftime("%Y-%m-%d %H:%M:%S"),
+            "action": action,
+            "detail": detail,
+        }])], ignore_index=True)
+        # 直近500件だけ残す
+        conn.update(worksheet="operation_log", data=log_df.tail(500))
+    except Exception:
+        pass
+
+def create_backup(prefix=None, prune=True):
     """全シートを backup_YYYYMMDD_HHMMSS_<sheet> としてコピーし、prefixを返す"""
     if prefix is None:
         prefix = "backup_" + now_jst().strftime("%Y%m%d_%H%M%S")
@@ -146,6 +165,15 @@ def create_backup(prefix=None):
             ignore_index=True,
         )
         conn.update(worksheet="backup_index", data=index_df)
+    log_operation("バックアップ作成", prefix)
+    if prune:
+        try:
+            backups = list_backups()
+            for old_prefix in backups[5:]:
+                delete_backup(old_prefix)
+                log_operation("古いバックアップを自動削除", old_prefix)
+        except Exception:
+            pass
     return prefix
 
 def list_backups():
@@ -206,7 +234,7 @@ def _delete_backup_callback(prefix):
 
 def restore_backup(prefix):
     """指定バックアップから全シートを復元する。復元前に現状を自動バックアップする。"""
-    safety_prefix = create_backup()
+    safety_prefix = create_backup(prune=False)
     restored = []
     for sheet_name in CORE_SHEETS + ["settings"]:
         try:
@@ -293,6 +321,12 @@ else:
     ).astype(bool)
 if 'is_far' in grounds_df.columns:
     grounds_df['is_far'] = parse_bool_series(grounds_df['is_far'])
+if 'active' not in grounds_df.columns:
+    grounds_df['active'] = True
+else:
+    grounds_df['active'] = grounds_df['active'].apply(
+        lambda v: True if pd.isna(v) or str(v).strip() == "" else parse_bool_series(pd.Series([v])).iloc[0]
+    ).astype(bool)
 if 'maps_url' in grounds_df.columns:
     grounds_df['maps_url'] = grounds_df['maps_url'].fillna("").astype(str)
 
@@ -301,7 +335,7 @@ all_teams = teams_df['team'].tolist()
 active_teams = teams_df.loc[teams_df['active'], 'team'].tolist()
 team_allow_far = dict(zip(teams_df['team'], teams_df['allow_far']))
 team_leagues = dict(zip(teams_df['team'], teams_df['league'])) 
-ground_options = grounds_df['name'].tolist()
+ground_options = grounds_df.loc[grounds_df['active'], 'name'].tolist()
 ground_is_far = dict(zip(grounds_df['name'], grounds_df['is_far']))
 ground_maps = dict(zip(grounds_df['name'], grounds_df['maps_url']))
 
@@ -1540,7 +1574,7 @@ with tab5:
 # --- タブ6: マスタメンテナンス ---
 with tab6:
     st.header("⚙️ マスタメンテ・データ確認")
-    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6, m_tab7, m_tab8 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成", "🔄 シーズン切り替え", "📚 過去シーズン"])
+    m_tab1, m_tab2, m_tab3, m_tab4, m_tab5, m_tab6, m_tab7, m_tab8, m_tab9 = st.tabs(["🏟️ グラウンドマスタ編集", "🏃 チームマスタ編集", "📋 確保枠確認", "🗓️ シーズン設定", "💾 バックアップ／復元", "⚾ 対戦プール生成", "🔄 シーズン切り替え", "📚 過去シーズン", "📝 操作履歴"])
 
     def validate_master_names(df, column, label):
         """空欄・重複をチェックし、エラーメッセージのリストを返す"""
@@ -1652,7 +1686,8 @@ with tab6:
         edited_grounds_df = st.data_editor(grounds_df, num_rows="dynamic", width="stretch", key="master_grounds_editor", column_config={
             "name": st.column_config.TextColumn("グラウンド名", required=True),
             "is_far": st.column_config.CheckboxColumn("遠方フラグ"),
-            "maps_url": st.column_config.TextColumn("GoogleMap URL")
+            "maps_url": st.column_config.TextColumn("GoogleMap URL"),
+            "active": st.column_config.CheckboxColumn("有効（使用中）")
         })
         if st.button("💾 グラウンドマスタを保存"):
             errors = validate_master_names(edited_grounds_df, "name", "グラウンド名")
@@ -1661,6 +1696,7 @@ with tab6:
                     st.error(e)
             else:
                 conn.update(worksheet="grounds", data=edited_grounds_df.fillna(""))
+                log_operation("グラウンドマスタ保存", f"{len(edited_grounds_df)}件")
                 st.cache_data.clear()
                 st.rerun()
             
@@ -1680,6 +1716,7 @@ with tab6:
                     st.error(e)
             else:
                 conn.update(worksheet="teams", data=edited_teams_df.fillna(""))
+                log_operation("チームマスタ保存", f"{len(edited_teams_df)}件")
                 st.cache_data.clear()
                 st.rerun()
 
@@ -1719,6 +1756,7 @@ with tab6:
                 new_settings["target_month"] = tm
                 save_settings(new_settings)
                 st.cache_data.clear()
+                log_operation("シーズン設定保存", f"対象年={season_year_input.strip()}, 月間最大={max_games_input}, 対象月={tm or '自動'}")
                 st.success("シーズン設定を保存しました。")
                 st.rerun()
 
@@ -1809,6 +1847,7 @@ with tab6:
                 with st.spinner("バックアップを作成して書き込み中..."):
                     backup_prefix = create_backup()
                     conn.update(worksheet="match_pool", data=preview_pool)
+                    log_operation("対戦プール書き込み", f"全{len(preview_pool)}試合")
                 st.cache_data.clear()
                 st.session_state.pop("pool_preview", None)
                 st.success(f"書き込みました（全{len(preview_pool)}試合）。書き込み前の状態は {backup_prefix} に保存されています。")
@@ -1860,6 +1899,8 @@ with tab6:
                     new_settings["season_year"] = new_year.strip()
                     new_settings["target_month"] = ""
                     save_settings(new_settings)
+                    log_operation("シーズン切り替え", f"{archive_year.strip()}年をアーカイブし{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
+                    log_operation("シーズン切り替え", f"{archive_year.strip()}年をアーカイブし{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
                 st.cache_data.clear()
                 st.success(
                     f"シーズン切り替えが完了しました。{archive_year}年をアーカイブし、"
@@ -1905,3 +1946,18 @@ with tab6:
                         "グラウンド": m.get("ground_name", ""),
                     } for m in arch_matches]
                     st.dataframe(pd.DataFrame(match_rows), width="stretch", hide_index=True)
+
+    with m_tab9:
+        st.subheader("📝 操作履歴")
+        st.caption("バックアップ作成・削除、マスタ保存、プール書き込み、シーズン切り替えなどの記録です（直近500件）。")
+        try:
+            operation_log_df = conn.read(worksheet="operation_log", ttl=0)
+        except Exception:
+            operation_log_df = pd.DataFrame()
+        if operation_log_df is None or operation_log_df.empty:
+            st.info("操作履歴はまだありません。")
+        else:
+            display_log = operation_log_df.rename(columns={
+                "timestamp": "日時（日本時間）", "action": "操作", "detail": "詳細",
+            })
+            st.dataframe(display_log.iloc[::-1], width="stretch", hide_index=True)
