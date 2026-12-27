@@ -38,3 +38,7 @@ streamlit run app.py
 ```
 
 対戦プールの初期化（リーグ内総当たり2回＋リーグ外総当たり1回、計40試合）は `init_pool.py` を実行してください。`match_pool` シートを上書きします。
+
+## 画像から登録（AI）
+
+グラウンド枠登録の「画像から登録（AI）」を使う場合は、Google AI StudioでGemini APIキーを発行し、secretsに `gemini_api_key = "..."` を追加してください。モデルを変更する場合は `gemini_model` も指定できます（既定: gemini-3.8-flash）。

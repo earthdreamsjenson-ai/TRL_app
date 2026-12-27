@@ -742,7 +742,7 @@ with tab2:
     st.subheader("① グラウンド枠の登録")
     reg_mode = st.radio(
         "登録モードを選択してください", 
-        ["1件ずつ登録", "まとめて登録", "テキストを直接貼り付けて登録", "CSVファイルから一括アップロード"], 
+        ["1件ずつ登録", "まとめて登録", "テキストを直接貼り付けて登録", "CSVファイルから一括アップロード", "画像から登録（AI）"], 
         horizontal=True
     )
     
@@ -849,6 +849,102 @@ with tab2:
                         st.rerun()
                 except Exception as e:
                     st.error(f"🚨 テキストの解析中にエラーが発生しました。エラー詳細: {e}")
+
+    elif reg_mode == "画像から登録（AI）":
+        st.markdown("💡 **施設予約システムの抽選結果スクリーンショットをアップロードすると、AIが「予約済の当選結果」だけを抽出します。**")
+        try:
+            gemini_api_key = st.secrets.get("gemini_api_key", "")
+        except Exception:
+            gemini_api_key = ""
+        if not gemini_api_key:
+            st.warning("secrets.toml に gemini_api_key が設定されていません。Google AI StudioでAPIキーを発行し、StreamlitのSecretsに追加してください。")
+        uploaded_images = st.file_uploader(
+            "スクリーンショットを選択（複数可）",
+            type=["png", "jpg", "jpeg"],
+            accept_multiple_files=True,
+        )
+        if uploaded_images and st.button("🤖 AIで抽出する", type="primary", disabled=not gemini_api_key):
+            import base64
+            import json as json_lib
+            import urllib.request
+
+            facility_master = {
+                "南公園運動場／グラウンド": "南公園G",
+                "境公園運動場／グラウンド": "境公園G",
+                "明神橋公園運動場／グラウンド": "明神橋G",
+                "日名公園運動場／グラウンド": "日名公園G",
+                "井田公園運動場／グラウンド": "井田公園G",
+                "三百田公園運動場／グラウンド": "三百田公園G",
+                "堤下公園運動場／グラウンド": "堤下公園G",
+                "東部運動場／グラウンド": "東部運動場",
+                "花園体育センター運動場／グラウンド": "花園G",
+                "額田運動場／グラウンド": "額田G",
+            }
+            master_text = "\n".join(f"{k} → {v}" for k, v in facility_master.items())
+            prompt = f"""添付された施設予約システムのスクリーンショット画像から、「抽選申し込み状況の一覧」テーブルを確認し、「結果」欄が「予約済の当選結果」または「予約済みの当選結果」となっているレコードのみを抽出してください（「落選」は除外）。
+施設名は以下の変換マスタに基づいて変換してください。
+{master_text}
+出力はJSON配列のみとし、説明文やコードブロック記号は付けないでください。各要素は {{"date": "yyyy/mm/dd", "slot": "hh:mm-hh:mm", "ground_name": "変換後の施設名"}} の形式です。該当がなければ [] を返してください。"""
+            parts = [{"text": prompt}]
+            for image_file in uploaded_images:
+                mime = image_file.type or "image/jpeg"
+                encoded = base64.b64encode(image_file.getvalue()).decode("utf-8")
+                parts.append({"inline_data": {"mime_type": mime, "data": encoded}})
+            try:
+                gemini_model = st.secrets.get("gemini_model", "gemini-3.8-flash")
+            except Exception:
+                gemini_model = "gemini-3.8-flash"
+            request_body = json_lib.dumps({
+                "contents": [{"parts": parts}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            }).encode("utf-8")
+            request = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
+                data=request_body,
+                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key},
+                method="POST",
+            )
+            try:
+                with st.spinner("AIが画像を読み取っています..."):
+                    with urllib.request.urlopen(request, timeout=120) as response:
+                        result = json_lib.loads(response.read().decode("utf-8"))
+                text = result["candidates"][0]["content"]["parts"][0]["text"]
+                records = json_lib.loads(text)
+                extracted_df = pd.DataFrame(records, columns=["date", "slot", "ground_name"])
+                if not extracted_df.empty:
+                    extracted_df = extracted_df.sort_values(["date", "slot", "ground_name"]).reset_index(drop=True)
+                st.session_state["ai_extracted_slots"] = extracted_df
+                log_operation("画像からAI抽出", f"{len(uploaded_images)}枚→{len(extracted_df)}件")
+            except Exception as e:
+                st.error(f"🚨 AI抽出に失敗しました。エラー詳細: {e}")
+
+        if "ai_extracted_slots" in st.session_state:
+            extracted_df = st.session_state["ai_extracted_slots"]
+            if extracted_df.empty:
+                st.info("当選結果は見つかりませんでした。")
+            else:
+                st.write(f"📋 抽出結果プレビュー（{len(extracted_df)}件）。内容を確認・修正してから登録してください。")
+                edited_extracted = st.data_editor(
+                    extracted_df, num_rows="dynamic", width="stretch", key="ai_extracted_editor",
+                )
+                invalid_grounds = edited_extracted[~edited_extracted["ground_name"].isin(ground_options)]["ground_name"].unique()
+                if len(invalid_grounds) > 0:
+                    st.warning(f"⚠️ 注意: 「{', '.join(map(str, invalid_grounds))}」はグラウンドマスタに登録されていない名称です。")
+                if st.button("💾 抽出結果を登録する", type="primary", key="bulk_save_ai"):
+                    valid_df = edited_extracted.dropna(subset=["date", "slot", "ground_name"]).copy()
+                    valid_df["date"] = pd.to_datetime(valid_df["date"]).dt.strftime("%Y-%m-%d")
+                    valid_df["id"] = "S_" + valid_df["date"] + "_" + valid_df["slot"] + "_" + valid_df["ground_name"]
+                    valid_df["year_month"] = valid_df["date"].str[:7]
+                    valid_df["status"] = "未割り当て"
+                    new_ids = valid_df["id"].tolist()
+                    filtered_slots = slots_df[~slots_df["id"].isin(new_ids)]
+                    updated_slots_df = pd.concat([filtered_slots, valid_df], ignore_index=True)
+                    conn.update(worksheet="available_slots", data=updated_slots_df)
+                    log_operation("画像からグラウンド枠登録", f"{len(valid_df)}件")
+                    st.cache_data.clear()
+                    st.session_state.pop("ai_extracted_slots", None)
+                    st.success(f"🎉 画像から {len(valid_df)} 件のグラウンド枠を登録しました！")
+                    st.rerun()
 
     elif reg_mode == "CSVファイルから一括アップロード":
         st.markdown("💡 **以下のヘッダー（列名）を持つCSVファイルをアップロードしてください。**")
