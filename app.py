@@ -95,7 +95,14 @@ def set_pool_status(pool_df, pairs, from_status, to_status):
             pool.loc[indexes[0], "status"] = to_status
     return pool
 
+_pool_needs_migration = "status" not in pool_df.columns and not pool_df.empty
 pool_df = normalize_pool(pool_df, sched_df)
+if _pool_needs_migration:
+    try:
+        conn.update(worksheet="match_pool", data=pool_df)
+        st.cache_data.clear()
+    except Exception:
+        pass
 
 # ==========================================
 # 1.2 シーズン設定（settingsシート、なければ既定値）
