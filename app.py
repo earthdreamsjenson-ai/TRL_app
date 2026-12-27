@@ -1854,57 +1854,88 @@ with tab6:
 
     with m_tab7:
         st.subheader("🔄 シーズン切り替え")
-        st.caption("現在のシーズンをアーカイブして初期化し、新シーズンの対戦プールを生成します。実行前に自動でバックアップを作成します。")
+        st.caption("ステップ1で旧シーズンをアーカイブ・初期化し、ステップ2でチームマスタを整備して新シーズンの対戦プールを生成します。各ステップの実行前に自動でバックアップを作成します。")
         current_year = SETTINGS.get("season_year", "")
-        col_a, col_b = st.columns(2)
-        with col_a:
-            archive_year = st.text_input("アーカイブするシーズン（年）", value=str(current_year), key="archive_year")
-        with col_b:
-            try:
-                default_new_year = str(int(current_year) + 1)
-            except Exception:
-                default_new_year = ""
-            new_year = st.text_input("新シーズン（年）", value=default_new_year, key="new_season_year")
+
+        st.markdown("### ステップ1: アーカイブと初期化")
+        archive_year = st.text_input("アーカイブするシーズン（年）", value=str(current_year), key="archive_year")
+        st.markdown(
+            f"- 現在の schedule / results / teams / match_pool を `archive_{archive_year}_*` として保存\n"
+            f"- schedule / results / NG日 / 確保枠 を初期化（teams / grounds はそのまま）"
+        )
+        if archive_year.strip() in list_archives():
+            st.warning(f"{archive_year} 年のアーカイブは既に存在します。実行すると上書きされます。")
+        confirm_step1 = st.checkbox("ステップ1を実行することに同意します。", key="confirm_switch_step1")
+        if st.button("📦 ステップ1を実行（アーカイブ・初期化）", type="primary", disabled=not confirm_step1):
+            if not archive_year.strip().isdigit():
+                st.error("年は数字で入力してください。")
+            else:
+                with st.spinner("バックアップ・アーカイブ・初期化を実行中..."):
+                    backup_prefix = create_backup()
+                    archive_current_season(archive_year.strip(), current_dataframes())
+                    for sheet_name, df in [("schedule", sched_df), ("results", res_df),
+                                           ("unavailable_days", ng_df),
+                                           ("available_slots", slots_df)]:
+                        conn.update(worksheet=sheet_name, data=pd.DataFrame(columns=df.columns))
+                    log_operation("シーズン切り替え ステップ1", f"{archive_year.strip()}年をアーカイブ・初期化")
+                st.cache_data.clear()
+                st.success(f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。")
+
+        st.markdown("---")
+        st.markdown("### ステップ2: チームマスタ整備とプール生成")
+        st.caption("新シーズンに参加するチームを整備してください。参加しないチームは「有効」のチェックを外します。チーム名を変更すると旧シーズンの履歴と名前が一致しなくなるのでご注意ください。")
+        try:
+            default_new_year = str(int(current_year) + 1)
+        except Exception:
+            default_new_year = ""
+        new_year = st.text_input("新シーズン（年）", value=default_new_year, key="new_season_year")
         switch_cross_mode = st.radio(
             "新シーズンの方式（2リーグ制の場合）",
             ["1.5周", "2周"],
             horizontal=True,
             key="switch_cross_mode",
         )
-        st.markdown("**実行内容**")
-        st.markdown(
-            f"- 現在の schedule / results / teams / match_pool を `archive_{archive_year}_*` として保存\n"
-            f"- schedule / results / NG日 / 確保枠 を初期化（teams / grounds はそのまま）\n"
-            f"- チームマスタから新シーズンの match_pool を生成\n"
-            f"- シーズン設定の対象年を {new_year} に更新"
+        edited_switch_teams = st.data_editor(
+            teams_df, num_rows="dynamic", width="stretch", key="switch_teams_editor",
+            column_config={
+                "team": st.column_config.TextColumn("チーム名", required=True),
+                "allow_far": st.column_config.CheckboxColumn("遠方対応可否"),
+                "active": st.column_config.CheckboxColumn("有効（参加中）"),
+            },
         )
-        if archive_year.strip() in list_archives():
-            st.warning(f"{archive_year} 年のアーカイブは既に存在します。実行すると上書きされます。")
-        confirm_switch = st.checkbox("上記の内容でシーズン切り替えを実行することに同意します。", key="confirm_season_switch")
-        if st.button("🔄 シーズン切り替えを実行", type="primary", disabled=not confirm_switch):
-            if not archive_year.strip().isdigit() or not new_year.strip().isdigit():
-                st.error("年は数字で入力してください。")
+        # 整備内容の確認表示
+        active_switch = edited_switch_teams[edited_switch_teams["active"].astype(bool)] if "active" in edited_switch_teams.columns else edited_switch_teams
+        if "league" in active_switch.columns:
+            league_counts = active_switch["league"].fillna("").astype(str).str.strip().value_counts()
+            summary_text = "、".join(
+                f"{league if league else '（リーグ未設定）'}: {count}チーム"
+                for league, count in league_counts.items()
+            )
+            st.write(f"有効チーム {len(active_switch)}チーム（{summary_text}）")
+            if (active_switch["league"].fillna("").astype(str).str.strip() == "").any() and league_counts.drop(labels=[""], errors="ignore").shape[0] >= 2:
+                st.warning("リーグ未設定の有効チームがあります。2リーグ制の場合は全チームにリーグを設定してください。")
+        confirm_step2 = st.checkbox("上記のチームマスタで新シーズンを開始することに同意します。", key="confirm_switch_step2")
+        if st.button("⚾ ステップ2を実行（マスタ保存・プール生成）", type="primary", disabled=not confirm_step2):
+            errors = validate_master_names(edited_switch_teams, "team", "チーム名")
+            if not new_year.strip().isdigit():
+                errors.append("新シーズンの年は数字で入力してください。")
+            if errors:
+                for e in errors:
+                    st.error(e)
             else:
-                with st.spinner("バックアップ・アーカイブ・初期化・プール生成を実行中..."):
+                with st.spinner("バックアップ・マスタ保存・プール生成を実行中..."):
                     backup_prefix = create_backup()
-                    archive_current_season(archive_year.strip(), current_dataframes())
-                    # 初期化（列だけ残して空にする）
-                    for sheet_name, df in [("schedule", sched_df), ("results", res_df),
-                                           ("unavailable_days", ng_df),
-                                           ("available_slots", slots_df)]:
-                        conn.update(worksheet=sheet_name, data=pd.DataFrame(columns=df.columns))
-                    new_pool, new_summary, league_label = generate_match_pool(teams_df, switch_cross_mode)
+                    conn.update(worksheet="teams", data=edited_switch_teams.fillna(""))
+                    new_pool, new_summary, league_label = generate_match_pool(edited_switch_teams, switch_cross_mode)
                     conn.update(worksheet="match_pool", data=new_pool)
                     new_settings = dict(SETTINGS)
                     new_settings["season_year"] = new_year.strip()
                     new_settings["target_month"] = ""
                     save_settings(new_settings)
-                    log_operation("シーズン切り替え", f"{archive_year.strip()}年をアーカイブし{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
-                    log_operation("シーズン切り替え", f"{archive_year.strip()}年をアーカイブし{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
+                    log_operation("シーズン切り替え ステップ2", f"{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
                 st.cache_data.clear()
                 st.success(
-                    f"シーズン切り替えが完了しました。{archive_year}年をアーカイブし、"
-                    f"{new_year}年シーズン（{league_label}、全{len(new_pool)}試合）を開始しました。"
+                    f"ステップ2が完了しました。{new_year}年シーズン（{league_label}、全{len(new_pool)}試合）を開始しました。"
                     f"実行前の状態は {backup_prefix} に保存されています。"
                 )
                 st.dataframe(new_summary, width="stretch", hide_index=True)
