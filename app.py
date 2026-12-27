@@ -85,7 +85,11 @@ def load_settings():
             for _, row in settings_df.iterrows():
                 key = str(row.get("key", "")).strip()
                 if key:
-                    settings[key] = "" if pd.isna(row.get("value")) else str(row.get("value")).strip()
+                    raw_value = "" if pd.isna(row.get("value")) else str(row.get("value")).strip()
+                    # スプレッドシートで数値化された値（例: 2026.0）を整数表記に戻す
+                    if raw_value.endswith(".0") and raw_value[:-2].isdigit():
+                        raw_value = raw_value[:-2]
+                    settings[key] = raw_value
     except Exception:
         pass  # settingsシートがなくても既定値で動く（後方互換）
     return settings
