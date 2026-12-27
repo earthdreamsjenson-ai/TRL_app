@@ -49,16 +49,17 @@ jobs:
               except PWTimeout:
                   print("No sleep screen; app appears awake.")
 
-              # Wait until the app itself renders (password gate counts; we never log in).
+              # The app itself renders inside an iframe on Community Cloud.
+              # Wait for that iframe, then give the session time to register.
               try:
-                  page.locator('[data-testid="stApp"]').wait_for(state="visible", timeout=90_000)
-                  print("App screen is up.")
+                  page.locator("iframe").first.wait_for(state="attached", timeout=90_000)
+                  print("App iframe is present.")
               except PWTimeout:
-                  print("App screen did not appear in time.", file=sys.stderr)
+                  print("App iframe did not appear in time.", file=sys.stderr)
                   browser.close()
                   sys.exit(1)
 
-              # Give the session a moment so the visit registers as traffic.
-              page.wait_for_timeout(5_000)
+              page.wait_for_timeout(15_000)
+              print("Visit done.")
               browser.close()
           PY
