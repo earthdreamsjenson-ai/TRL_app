@@ -898,16 +898,38 @@ with tab2:
                 "contents": [{"parts": parts}],
                 "generationConfig": {"responseMimeType": "application/json"},
             }).encode("utf-8")
-            request = urllib.request.Request(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
-                data=request_body,
-                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key},
-                method="POST",
-            )
+            import time as time_lib
+            import urllib.error
+
+            def call_gemini(model_name):
+                request = urllib.request.Request(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
+                    data=request_body,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key},
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    return json_lib.loads(response.read().decode("utf-8"))
+
             try:
                 with st.spinner("AIが画像を読み取っています..."):
-                    with urllib.request.urlopen(request, timeout=120) as response:
-                        result = json_lib.loads(response.read().decode("utf-8"))
+                    result = None
+                    last_error = None
+                    for model_name in [gemini_model, "gemini-3.5-flash-lite"]:
+                        for attempt in range(3):
+                            try:
+                                result = call_gemini(model_name)
+                                break
+                            except urllib.error.HTTPError as http_error:
+                                detail = http_error.read().decode("utf-8", "ignore")[:300]
+                                last_error = f"HTTP {http_error.code}: {detail}"
+                                if http_error.code not in (429, 500, 502, 503):
+                                    raise RuntimeError(last_error)
+                                time_lib.sleep(2 * (attempt + 1))
+                        if result is not None:
+                            break
+                    if result is None:
+                        raise RuntimeError(last_error or "AIから応答がありませんでした")
                 text = result["candidates"][0]["content"]["parts"][0]["text"]
                 records = json_lib.loads(text)
                 extracted_df = pd.DataFrame(records, columns=["date", "slot", "ground_name"])
