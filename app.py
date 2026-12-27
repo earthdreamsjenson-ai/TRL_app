@@ -161,10 +161,30 @@ def delete_backup(prefix):
         index_df = index_df[index_df["prefix"].astype(str).str.strip() != prefix]
         conn.update(worksheet="backup_index", data=index_df)
     titles = [f"{prefix}_{sheet_name}" for sheet_name in CORE_SHEETS + ["settings"]]
-    # st.connection のラッパー経由ではカスタムメソッドが使えないため、
-    # 接続クラスを直接インスタンス化して呼ぶ
-    direct_conn = GSheetsConnection("gsheets")
-    deleted = direct_conn.delete_worksheets(titles)
+    return delete_worksheets_direct(titles)
+
+def delete_worksheets_direct(titles):
+    """gspreadを直接使ってシートを削除する（接続クラスのカスタムメソッドに依存しない）"""
+    import gspread
+    from google.oauth2.service_account import Credentials
+    secrets_dict = dict(st.secrets["connections"]["gsheets"])
+    url = secrets_dict.get("spreadsheet")
+    if "private_key" in secrets_dict:
+        secrets_dict["private_key"] = secrets_dict["private_key"].replace("\\n", "\n")
+    sa_keys = ["type", "project_id", "private_key_id", "private_key", "client_email",
+               "client_id", "auth_uri", "token_uri", "auth_provider_x509_cert_url",
+               "client_x509_cert_url", "universe_domain"]
+    sa_info = {k: secrets_dict[k] for k in sa_keys if k in secrets_dict}
+    scopes = ["https://www.googleapis.com/auth/spreadsheets",
+              "https://www.googleapis.com/auth/drive"]
+    creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
+    client = gspread.authorize(creds)
+    sh = client.open_by_url(url)
+    deleted = []
+    for ws in sh.worksheets():
+        if ws.title in titles:
+            sh.del_worksheet(ws)
+            deleted.append(ws.title)
     return deleted
 
 def _delete_backup_callback(prefix):
