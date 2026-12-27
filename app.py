@@ -15,6 +15,9 @@ def now_jst():
 
 st.set_page_config(page_title="TRL日程管理", layout="wide")
 st.title("⚾ TRL日程管理")
+flash_message = st.session_state.pop("flash_message", None)
+if flash_message:
+    st.success(flash_message)
 
 # ==========================================
 # 0. 管理パスワード認証
@@ -758,7 +761,7 @@ with tab1:
             updated_ng_df = pd.concat([filtered_ng, new_ng_row], ignore_index=True)
             conn.update(worksheet="unavailable_days", data=updated_ng_df)
             st.cache_data.clear()
-            st.success(f"【{select_team}】の {target_month} のNG日を保存（上書き）しました！")
+            st.session_state["flash_message"] = (f"【{select_team}】の {target_month} のNG日を保存（上書き）しました！")
             st.rerun()
 
     st.subheader("👀 登録状況")
@@ -799,7 +802,7 @@ with tab2:
                 
                 conn.update(worksheet="available_slots", data=updated_slots_df)
                 st.cache_data.clear()
-                st.success(f"枠 {generated_id} を「未割り当て」として保存しました！")
+                st.session_state["flash_message"] = (f"枠 {generated_id} を「未割り当て」として保存しました！")
                 st.rerun()
 
     elif reg_mode == "まとめて登録":
@@ -834,7 +837,7 @@ with tab2:
                 
                 conn.update(worksheet="available_slots", data=updated_slots_df)
                 st.cache_data.clear()
-                st.success(f"🎉 {len(valid_df)} 件のグラウンド枠をまとめて保存しました！")
+                st.session_state["flash_message"] = (f"🎉 {len(valid_df)} 件のグラウンド枠をまとめて保存しました！")
                 st.rerun()
 
     elif reg_mode == "テキスト貼り付け":
@@ -875,7 +878,7 @@ with tab2:
                         
                         conn.update(worksheet="available_slots", data=updated_slots_df)
                         st.cache_data.clear()
-                        st.success(f"🎉 テキストから {len(valid_df)} 件のグラウンド枠を正常に登録しました！")
+                        st.session_state["flash_message"] = (f"🎉 テキストから {len(valid_df)} 件のグラウンド枠を正常に登録しました！")
                         st.rerun()
                 except Exception as e:
                     st.error(f"🚨 テキストの解析中にエラーが発生しました。エラー詳細: {e}")
@@ -1002,7 +1005,7 @@ with tab2:
                     log_operation("画像からグラウンド枠登録", f"{len(valid_df)}件")
                     st.cache_data.clear()
                     st.session_state.pop("ai_extracted_slots", None)
-                    st.success(f"🎉 画像から {len(valid_df)} 件のグラウンド枠を登録しました！")
+                    st.session_state["flash_message"] = (f"🎉 画像から {len(valid_df)} 件のグラウンド枠を登録しました！")
                     st.rerun()
 
     elif reg_mode == "CSVアップロード":
@@ -1034,7 +1037,7 @@ with tab2:
                         
                         conn.update(worksheet="available_slots", data=updated_slots_df)
                         st.cache_data.clear()
-                        st.success(f"🎉 CSVから {len(valid_df)} 件のグラウンド枠をまとめて保存しました！")
+                        st.session_state["flash_message"] = (f"🎉 CSVから {len(valid_df)} 件のグラウンド枠をまとめて保存しました！")
                         st.rerun()
             except Exception as e:
                 st.error(f"🚨 ファイルの読み込み中にエラーが発生しました: {e}")
@@ -1082,7 +1085,7 @@ with tab2:
                 conn.update(worksheet="available_slots", data=slots_df)
                 st.cache_data.clear()
                 
-                st.success("🎉 日程の自動生成およびグラウンド枠のステータス更新が完了しました！")
+                st.session_state["flash_message"] = ("🎉 日程の自動生成およびグラウンド枠のステータス更新が完了しました！")
                 st.rerun()
             else:
                 st.error("❌ 条件（各チームのNG日や遠方制限など）が厳しく、マッチングする組み合わせが見つかりませんでした。枠を増やすか調整してください。")
@@ -1197,7 +1200,7 @@ with tab2:
                         
                         # キャッシュクリアと再描画
                         st.cache_data.clear()
-                        st.success(f"🎉 試合 【{t1} vs {t2}】 を {slot_date} {slot_time} @{slot_ground} に手動割り付けしました！")
+                        st.session_state["flash_message"] = (f"🎉 試合 【{t1} vs {t2}】 を {slot_date} {slot_time} @{slot_ground} に手動割り付けしました！")
                         st.rerun()
 
     # 選択した月の作成済み日程を取得
@@ -1233,7 +1236,7 @@ with tab2:
                 
                 # キャッシュクリアと画面リロード
                 st.cache_data.clear()
-                st.success(f"🎉 {target_month_sched} の日程 {len(target_month_scheduled)}件 を削除し、プールおよび空き枠を元に戻しました！")
+                st.session_state["flash_message"] = (f"🎉 {target_month_sched} の日程 {len(target_month_scheduled)}件 を削除し、プールおよび空き枠を元に戻しました！")
                 st.rerun()
 
     if not sched_df.empty:
@@ -1373,7 +1376,7 @@ with tab3:
                         
                         conn.update(worksheet="results", data=updated_res_df)
                         st.cache_data.clear()
-                        st.success("ステータスを『未消化』に更新しました。")
+                        st.session_state["flash_message"] = ("ステータスを『未消化』に更新しました。")
                         st.rerun()
 
                 elif status == "通常消化":
@@ -1388,7 +1391,7 @@ with tab3:
                         updated_res_df = pd.concat([res_df[res_df['id'] != m_id], new_res], ignore_index=True)
                         conn.update(worksheet="results", data=updated_res_df)
                         st.cache_data.clear()
-                        st.success("試合結果を保存しました。")
+                        st.session_state["flash_message"] = ("試合結果を保存しました。")
                         st.rerun()
                         
                 elif status == "雨天中止":
@@ -1403,7 +1406,7 @@ with tab3:
                         
                         conn.update(worksheet="results", data=updated_res_df)
                         st.cache_data.clear()
-                        st.success("スケジュールを削除し、対戦カードをプールに戻しました。")
+                        st.session_state["flash_message"] = ("スケジュールを削除し、対戦カードをプールに戻しました。")
                         st.rerun()
 
                 elif status == "不戦敗":
@@ -1427,7 +1430,7 @@ with tab3:
                         updated_res_df = pd.concat([res_df[res_df['id'] != m_id], new_res], ignore_index=True)
                         conn.update(worksheet="results", data=updated_res_df)
                         st.cache_data.clear()
-                        st.success(f"不戦敗の結果を保存しました。（スコア: {final_score}）")
+                        st.session_state["flash_message"] = (f"不戦敗の結果を保存しました。（スコア: {final_score}）")
                         st.rerun()
 
 # --- タブ4: 順位表・総当たり表 ---
@@ -1936,7 +1939,7 @@ with tab6:
                 save_settings(new_settings)
                 st.cache_data.clear()
                 log_operation("シーズン設定保存", f"対象年={season_year_input.strip()}, 月間最大={max_games_input}, 対象月={tm or '自動'}")
-                st.success("シーズン設定を保存しました。")
+                st.session_state["flash_message"] = ("シーズン設定を保存しました。")
                 st.rerun()
 
     with m_tab5:
@@ -1962,7 +1965,7 @@ with tab6:
                 with st.spinner("復元中..."):
                     safety_prefix, restored = restore_backup(selected_backup)
                 st.cache_data.clear()
-                st.success(f"復元しました（{', '.join(restored)}）。復元前の状態は {safety_prefix} に保存されています。")
+                st.session_state["flash_message"] = (f"復元しました（{', '.join(restored)}）。復元前の状態は {safety_prefix} に保存されています。")
                 st.rerun()
 
             st.markdown("---")
@@ -1987,6 +1990,9 @@ with tab6:
     with m_tab7:
         st.subheader("🔄 シーズン切り替え")
         st.caption("ステップ1で旧シーズンを保存・初期化し、ステップ2で新シーズンを開始します。実行前に自動バックアップします。")
+        switch_flash = st.session_state.pop("switch_flash", None)
+        if switch_flash:
+            st.success(switch_flash)
         current_year = SETTINGS.get("season_year", "")
 
         st.markdown("### ステップ1: 保存と初期化")
@@ -2011,7 +2017,8 @@ with tab6:
                         conn.update(worksheet=sheet_name, data=pd.DataFrame(columns=df.columns))
                     log_operation("シーズン切り替え ステップ1", f"{archive_year.strip()}年をアーカイブ・初期化")
                 st.cache_data.clear()
-                st.success(f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。")
+                st.session_state["switch_flash"] = f"ステップ1が完了しました。{archive_year}年をアーカイブしました。実行前の状態は {backup_prefix} に保存されています。次にステップ2でチームマスタを整備してください。"
+                st.rerun()
 
         st.markdown("---")
         st.markdown("### ステップ2: チーム整備と開始")
@@ -2072,11 +2079,11 @@ with tab6:
                     save_settings(new_settings)
                     log_operation("シーズン切り替え ステップ2", f"{new_year.strip()}年開始（{league_label}、全{len(new_pool)}試合）")
                 st.cache_data.clear()
-                st.success(
+                st.session_state["switch_flash"] = (
                     f"ステップ2が完了しました。{new_year}年シーズン（{league_label}、全{len(new_pool)}試合）を開始しました。"
                     f"実行前の状態は {backup_prefix} に保存されています。"
                 )
-                st.dataframe(new_summary, width="stretch", hide_index=True)
+                st.rerun()
 
     with m_tab8:
         st.subheader("📚 過去シーズン")
@@ -2141,7 +2148,7 @@ with tab6:
             save_settings(new_settings)
             st.cache_data.clear()
             log_operation("順位ルール保存", new_settings["ranking_order"])
-            st.success("順位ルールを保存しました。")
+            st.session_state["flash_message"] = ("順位ルールを保存しました。")
             st.rerun()
 
     with m_tab9:
