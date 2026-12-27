@@ -885,40 +885,42 @@ with tab2:
 施設名は以下の変換マスタに基づいて変換してください。
 {master_text}
 出力はJSON配列のみとし、説明文やコードブロック記号は付けないでください。各要素は {{"date": "yyyy/mm/dd", "slot": "hh:mm-hh:mm", "ground_name": "変換後の施設名"}} の形式です。該当がなければ [] を返してください。"""
-            parts = [{"text": prompt}]
-            for image_file in uploaded_images:
-                mime = image_file.type or "image/jpeg"
-                encoded = base64.b64encode(image_file.getvalue()).decode("utf-8")
-                parts.append({"inline_data": {"mime_type": mime, "data": encoded}})
             try:
-                gemini_model = st.secrets.get("gemini_model", "gemini-3.8-flash")
+                gemini_model = st.secrets.get("gemini_model", "gemini-3.5-flash-lite")
             except Exception:
-                gemini_model = "gemini-3.8-flash"
-            request_body = json_lib.dumps({
-                "contents": [{"parts": parts}],
-                "generationConfig": {"responseMimeType": "application/json"},
-            }).encode("utf-8")
+                gemini_model = "gemini-3.5-flash-lite"
             import time as time_lib
             import urllib.error
 
-            def call_gemini(model_name):
+            def call_gemini(model_name, image_file):
+                mime = image_file.type or "image/jpeg"
+                encoded = base64.b64encode(image_file.getvalue()).decode("utf-8")
+                request_body = json_lib.dumps({
+                    "contents": [{"parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": mime, "data": encoded}},
+                    ]}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                }).encode("utf-8")
                 request = urllib.request.Request(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
                     data=request_body,
                     headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key},
                     method="POST",
                 )
-                with urllib.request.urlopen(request, timeout=120) as response:
+                with urllib.request.urlopen(request, timeout=60) as response:
                     return json_lib.loads(response.read().decode("utf-8"))
 
             try:
-                with st.spinner("AIが画像を読み取っています..."):
+                records = []
+                progress = st.progress(0, text="AIが画像を読み取っています...")
+                for index, image_file in enumerate(uploaded_images):
                     result = None
                     last_error = None
-                    for model_name in [gemini_model, "gemini-3.5-flash-lite"]:
-                        for attempt in range(3):
+                    for model_name in [gemini_model, "gemini-3.8-flash"]:
+                        for attempt in range(2):
                             try:
-                                result = call_gemini(model_name)
+                                result = call_gemini(model_name, image_file)
                                 break
                             except urllib.error.HTTPError as http_error:
                                 detail = http_error.read().decode("utf-8", "ignore")[:300]
@@ -926,12 +928,17 @@ with tab2:
                                 if http_error.code not in (429, 500, 502, 503):
                                     raise RuntimeError(last_error)
                                 time_lib.sleep(2 * (attempt + 1))
+                            except Exception as call_error:
+                                last_error = str(call_error)
+                                time_lib.sleep(2 * (attempt + 1))
                         if result is not None:
                             break
                     if result is None:
-                        raise RuntimeError(last_error or "AIから応答がありませんでした")
-                text = result["candidates"][0]["content"]["parts"][0]["text"]
-                records = json_lib.loads(text)
+                        raise RuntimeError(f"{index + 1}枚目の画像で失敗: {last_error}")
+                    text = result["candidates"][0]["content"]["parts"][0]["text"]
+                    records.extend(json_lib.loads(text))
+                    progress.progress((index + 1) / len(uploaded_images), text=f"AIが画像を読み取っています... {index + 1}/{len(uploaded_images)}枚")
+                progress.empty()
                 extracted_df = pd.DataFrame(records, columns=["date", "slot", "ground_name"])
                 if not extracted_df.empty:
                     extracted_df = extracted_df.sort_values(["date", "slot", "ground_name"]).reset_index(drop=True)
