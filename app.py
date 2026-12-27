@@ -1926,8 +1926,10 @@ with tab6:
         # 型の再キャスト（エラー回避）
         teams_df["allow_far"] = parse_bool_series(teams_df["allow_far"])
         
+        league_options = sorted(set(["", "A", "B"]) | set(teams_df["league"].fillna("").astype(str).str.strip().unique())) if "league" in teams_df.columns else ["", "A", "B"]
         edited_teams_df = st.data_editor(teams_df, num_rows="dynamic", width="stretch", key="master_teams_editor", column_config={
             "team": st.column_config.TextColumn("チーム名", required=True),
+            "league": st.column_config.SelectboxColumn("リーグ", options=league_options),
             "allow_far": st.column_config.CheckboxColumn("遠方対応可否"),
             "active": st.column_config.CheckboxColumn("有効（参加中）")
         })
@@ -2095,10 +2097,12 @@ with tab6:
             horizontal=True,
             key="switch_cross_mode",
         )
+        league_options = sorted(set(["", "A", "B"]) | set(teams_df["league"].fillna("").astype(str).str.strip().unique())) if "league" in teams_df.columns else ["", "A", "B"]
         edited_switch_teams = st.data_editor(
             teams_df, num_rows="dynamic", width="stretch", key="switch_teams_editor",
             column_config={
                 "team": st.column_config.TextColumn("チーム名", required=True),
+                "league": st.column_config.SelectboxColumn("リーグ", options=league_options),
                 "allow_far": st.column_config.CheckboxColumn("遠方対応可否"),
                 "active": st.column_config.CheckboxColumn("有効（参加中）"),
             },
