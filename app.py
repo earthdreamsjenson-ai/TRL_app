@@ -69,6 +69,34 @@ def load_all_data():
 
 pool_df, sched_df, res_df, teams_df, grounds_df, ng_df, slots_df = load_all_data()
 
+def normalize_pool(pool_df, sched_df):
+    """match_poolにstatus列（未割り当て/割り当て済み）を持たせる。
+    旧形式（status列なし）は未割り当てのみが残っている前提で、
+    割り当て済みの試合をscheduleから補って全試合を保持する。"""
+    if pool_df is None or pool_df.empty or "team1" not in pool_df.columns:
+        return pd.DataFrame(columns=["team1", "team2", "status"])
+    pool = pool_df.copy()
+    if "status" not in pool.columns:
+        pool["status"] = "未割り当て"
+        if sched_df is not None and not sched_df.empty and "team1" in sched_df.columns:
+            assigned = sched_df[["team1", "team2"]].copy()
+            assigned["status"] = "割り当て済み"
+            pool = pd.concat([pool, assigned], ignore_index=True)
+    pool["status"] = pool["status"].fillna("未割り当て").replace("", "未割り当て")
+    return pool[["team1", "team2", "status"]]
+
+def set_pool_status(pool_df, pairs, from_status, to_status):
+    """指定した対戦カード（team1, team2）のうち、from_statusの行を1件ずつto_statusに変える。"""
+    pool = pool_df.copy()
+    for team1, team2 in pairs:
+        mask = (pool["team1"] == team1) & (pool["team2"] == team2) & (pool["status"] == from_status)
+        indexes = pool.index[mask]
+        if len(indexes) > 0:
+            pool.loc[indexes[0], "status"] = to_status
+    return pool
+
+pool_df = normalize_pool(pool_df, sched_df)
+
 # ==========================================
 # 1.2 シーズン設定（settingsシート、なければ既定値）
 # ==========================================
@@ -1060,7 +1088,8 @@ with tab2:
             current_month_slots['is_far'] = current_month_slots['ground_name'].map(ground_is_far)
             slots_input_list = current_month_slots.to_dict('records')
             
-            current_pool = list(zip(pool_df['team1'], pool_df['team2']))
+            unassigned_pool = pool_df[pool_df['status'] == '未割り当て']
+            current_pool = list(zip(unassigned_pool['team1'], unassigned_pool['team2']))
             monthly_ng_df = ng_df[ng_df['year_month'] == target_month_sched]
             ng_days_dict = dict(zip(monthly_ng_df['team'], monthly_ng_df['ng_date']))
             
@@ -1078,7 +1107,8 @@ with tab2:
                 updated_sched_df = pd.concat([sched_df, new_sched_df], ignore_index=True)
                 conn.update(worksheet="schedule", data=updated_sched_df)
                 
-                updated_pool_df = pd.DataFrame(rem_pool_list, columns=['team1', 'team2'])
+                assigned_pairs = list(zip(new_sched_df['team1'], new_sched_df['team2']))
+                updated_pool_df = set_pool_status(pool_df, assigned_pairs, "未割り当て", "割り当て済み")
                 conn.update(worksheet="match_pool", data=updated_pool_df)
                 
                 slots_df.loc[slots_df['id'].isin(filled_slot_ids), 'status'] = '割り当て済み'
@@ -1093,11 +1123,11 @@ with tab2:
     st.markdown("---")
     st.subheader("③ 手動割り当て")
     
-    if pool_df.empty:
+    unassigned_pool_df = pool_df[pool_df['status'] == '未割り当て']
+    if unassigned_pool_df.empty:
         st.info("対戦待ちプールに試合がありません。")
     else:
-        # pool_dfの各行を "チーム1 vs チーム2" 形式にする
-        pool_options = [f"{row['team1']} vs {row['team2']}" for _, row in pool_df.iterrows()]
+        pool_options = [f"{row['team1']} vs {row['team2']}" for _, row in unassigned_pool_df.iterrows()]
         selected_match_str = st.selectbox("① 割り付ける試合を選択してください", pool_options, index=None, key="manual_match_select")
         
         if selected_match_str is None:
@@ -1105,7 +1135,7 @@ with tab2:
         else:
             # 選択された試合のインデックスを取得してチームを特定
             selected_idx = pool_options.index(selected_match_str)
-            selected_row = pool_df.iloc[selected_idx]
+            selected_row = unassigned_pool_df.iloc[selected_idx]
             t1 = selected_row['team1']
             t2 = selected_row['team2']
             
@@ -1190,8 +1220,8 @@ with tab2:
                         updated_sched_df = pd.concat([sched_df, new_sched_row], ignore_index=True)
                         conn.update(worksheet="schedule", data=updated_sched_df)
                         
-                        # 2. match_pool から削除
-                        updated_pool_df = pool_df.drop(selected_idx).reset_index(drop=True)
+                        # 2. match_pool のフラグを割り当て済みに更新
+                        updated_pool_df = set_pool_status(pool_df, [(t1, t2)], "未割り当て", "割り当て済み")
                         conn.update(worksheet="match_pool", data=updated_pool_df)
                         
                         # 3. available_slots の status を割り当て済みに更新
@@ -1222,9 +1252,9 @@ with tab2:
         confirm_delete = st.checkbox("選択した日程を削除し、試合ペアを対戦プールに戻し、グラウンド枠を「未割り当て」に戻すことに同意します。", key="confirm_delete_month")
         if st.button(f"🗑️ 選択した{len(selected_delete_ids)}件を削除する", type="primary", disabled=not confirm_delete or not selected_delete_ids):
             with st.spinner("削除処理を実行中..."):
-                # 1. 試合をプールに戻す
-                returned_matches = target_month_scheduled[['team1', 'team2']].copy()
-                updated_pool_df = pd.concat([pool_df, returned_matches], ignore_index=True)
+                # 1. 試合をプールに戻す（フラグを未割り当てに）
+                returned_pairs = list(zip(target_month_scheduled['team1'], target_month_scheduled['team2']))
+                updated_pool_df = set_pool_status(pool_df, returned_pairs, "割り当て済み", "未割り当て")
                 conn.update(worksheet="match_pool", data=updated_pool_df)
                 
                 # 2. グラウンドを未割り当てにする
@@ -1368,7 +1398,7 @@ with tab3:
                 if status == "未消化":
                     if st.button("結果を保存", key=f"save_unplayed_{m_id}"):
                         if current_status == "雨天中止":
-                            updated_pool_df = pool_df[~((pool_df['team1'] == row['team1']) & (pool_df['team2'] == row['team2']))]
+                            updated_pool_df = set_pool_status(pool_df, [(row['team1'], row['team2'])], "未割り当て", "割り当て済み")
                             conn.update(worksheet="match_pool", data=updated_pool_df)
                         
                         if current_status in ["通常消化", "不戦敗", "雨天中止"]:
@@ -1387,7 +1417,7 @@ with tab3:
                     sc2 = st.number_input(f"{row['team2']} スコア", min_value=0, value=0, key=f"sc2_{m_id}")
                     if st.button("結果を保存", key=f"save_{m_id}"):
                         if current_status == "雨天中止":
-                            updated_pool_df = pool_df[~((pool_df['team1'] == row['team1']) & (pool_df['team2'] == row['team2']))]
+                            updated_pool_df = set_pool_status(pool_df, [(row['team1'], row['team2'])], "未割り当て", "割り当て済み")
                             conn.update(worksheet="match_pool", data=updated_pool_df)
                             
                         new_res = pd.DataFrame([{"id": m_id, "status": "通常消化", "score": f"{sc1}-{sc2}"}])
@@ -1400,8 +1430,7 @@ with tab3:
                 elif status == "雨天中止":
                     if st.button("🚨 雨天中止を確定して再試合プールへ戻す", key=f"rain_{m_id}"):
                         if current_status != "雨天中止":
-                            canceled_match = pd.DataFrame([{"team1": row['team1'], "team2": row['team2']}])
-                            updated_pool_df = pd.concat([canceled_match, pool_df], ignore_index=True)
+                            updated_pool_df = set_pool_status(pool_df, [(row['team1'], row['team2'])], "割り当て済み", "未割り当て")
                             conn.update(worksheet="match_pool", data=updated_pool_df)
                         
                         new_res = pd.DataFrame([{"id": m_id, "status": "雨天中止", "score": ""}])
@@ -1421,7 +1450,7 @@ with tab3:
                     
                     if st.button("結果を保存", key=f"save_forfeit_{m_id}"):
                         if current_status == "雨天中止":
-                            updated_pool_df = pool_df[~((pool_df['team1'] == row['team1']) & (pool_df['team2'] == row['team2']))]
+                            updated_pool_df = set_pool_status(pool_df, [(row['team1'], row['team2'])], "未割り当て", "割り当て済み")
                             conn.update(worksheet="match_pool", data=updated_pool_df)
                             
                         if lose_team == row['team1']:
@@ -1536,9 +1565,8 @@ with tab4:
         sorted_teams_by_league = teams_df.sort_values(by=['league', 'team'])['team'].tolist()
         
         pool_matches = set()
-        if not pool_df.empty:
-            for _, row in pool_df.iterrows():
-                pool_matches.add((row['team1'], row['team2']))
+        for _, row in pool_df[pool_df['status'] == '未割り当て'].iterrows():
+            pool_matches.add((row['team1'], row['team2']))
                 
         match_map = {}
         for m in processed_matches:
@@ -1725,7 +1753,7 @@ with tab4:
 with tab5:
     st.header("📊 残試合")
     st.subheader("🔥 未消化試合")
-    st.dataframe(pool_df, width="stretch")
+    st.dataframe(pool_df[pool_df["status"] == "未割り当て"], width="stretch", hide_index=True)
     
     st.markdown("リーグ全体の残試合数です。")
     today_str = datetime.now().strftime('%Y-%m-%d')
@@ -1737,7 +1765,8 @@ with tab5:
         exclude_ids = set()
 
     for team in all_teams:
-        unallocated = ((pool_df['team1'] == team) | (pool_df['team2'] == team)).sum() if not pool_df.empty else 0
+        unassigned = pool_df[pool_df['status'] == '未割り当て']
+        unallocated = ((unassigned['team1'] == team) | (unassigned['team2'] == team)).sum() if not unassigned.empty else 0
         past_unplayed = 0
         future_unplayed = 0
         if not sched_df.empty:
@@ -1853,6 +1882,7 @@ with tab6:
                     matches.append({"team1": home, "team2": away})
 
         pool_df = pd.DataFrame(matches, columns=["team1", "team2"])
+        pool_df["status"] = "未割り当て"
         summary_rows = []
         for team in df["team"].tolist():
             home = int((pool_df["team1"] == team).sum())
