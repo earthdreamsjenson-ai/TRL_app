@@ -1270,7 +1270,8 @@ with tab3:
     if sched_df.empty:
         st.warning("確定した日程がありません。")
     else:
-        for idx, row in sched_df.iterrows():
+        sorted_sched_df = sched_df.sort_values(["date", "slot"], ascending=[False, False])
+        for idx, row in sorted_sched_df.iterrows():
             m_id = row['id']
             existing_res = res_df[res_df['id'] == m_id]
             current_status = existing_res['status'].values[0] if not existing_res.empty else "未消化"
