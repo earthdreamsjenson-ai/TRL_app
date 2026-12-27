@@ -141,6 +141,30 @@ class GSheetsConnection(BaseConnection[gspread.Client]):
         sh = client.open_by_url(url)
         return [ws.title for ws in sh.worksheets()]
 
+    def delete_worksheets(self, titles, spreadsheet: str = None, **kwargs):
+        """指定した名前のシートを削除し、削除できたシート名を返す"""
+        url = spreadsheet
+        if not url:
+            secrets_dict = {}
+            if hasattr(self, "_secrets") and self._secrets:
+                secrets_dict = dict(self._secrets)
+            elif "connections" in st.secrets and "gsheets" in st.secrets["connections"]:
+                secrets_dict = dict(st.secrets["connections"]["gsheets"])
+            url = secrets_dict.get("spreadsheet")
+        if not url:
+            raise ValueError("スプレッドシートのURLが指定されていません。")
+        client = self._instance
+        if not client:
+            raise RuntimeError("gspreadが認証されていません。secretsのサービスアカウント情報を確認してください。")
+        sh = client.open_by_url(url)
+        deleted = []
+        for ws in sh.worksheets():
+            if ws.title in titles:
+                sh.del_worksheet(ws)
+                deleted.append(ws.title)
+        clear_all_caches()
+        return deleted
+
     def update(self, worksheet: str = None, spreadsheet: str = None, data: pd.DataFrame = None, **kwargs):
         # Determine the spreadsheet URL
         url = spreadsheet
