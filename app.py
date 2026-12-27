@@ -284,6 +284,13 @@ def parse_bool_series(series):
 
 if 'allow_far' in teams_df.columns:
     teams_df['allow_far'] = parse_bool_series(teams_df['allow_far'])
+# 有効/無効フラグ（列がなければ全チーム有効。空欄も有効として扱う）
+if 'active' not in teams_df.columns:
+    teams_df['active'] = True
+else:
+    teams_df['active'] = teams_df['active'].apply(
+        lambda v: True if pd.isna(v) or str(v).strip() == "" else parse_bool_series(pd.Series([v])).iloc[0]
+    ).astype(bool)
 if 'is_far' in grounds_df.columns:
     grounds_df['is_far'] = parse_bool_series(grounds_df['is_far'])
 if 'maps_url' in grounds_df.columns:
@@ -291,6 +298,7 @@ if 'maps_url' in grounds_df.columns:
 
 # マスタデータの辞書化・リスト化
 all_teams = teams_df['team'].tolist()
+active_teams = teams_df.loc[teams_df['active'], 'team'].tolist()
 team_allow_far = dict(zip(teams_df['team'], teams_df['allow_far']))
 team_leagues = dict(zip(teams_df['team'], teams_df['league'])) 
 ground_options = grounds_df['name'].tolist()
@@ -653,7 +661,7 @@ with tab1:
     st.header("📢 NG日登録")
     col_t1, col_t2 = st.columns(2)
     with col_t1:
-        select_team = st.selectbox("チーム名", ["選択してください"] + all_teams)
+        select_team = st.selectbox("チーム名", ["選択してください"] + active_teams)
     with col_t2:
         today = datetime.now()
         # 設定で対象月が指定されていればそれを使い、なければ翌月を対象とする
@@ -1556,6 +1564,8 @@ with tab6:
         """
         import itertools
         df = teams.copy()
+        if "active" in df.columns:
+            df = df[df["active"].astype(bool)]
         df["team"] = df["team"].fillna("").astype(str).str.strip()
         df = df[df["team"] != ""]
         if "league" not in df.columns:
@@ -1660,7 +1670,8 @@ with tab6:
         
         edited_teams_df = st.data_editor(teams_df, num_rows="dynamic", width="stretch", key="master_teams_editor", column_config={
             "team": st.column_config.TextColumn("チーム名", required=True),
-            "allow_far": st.column_config.CheckboxColumn("遠方対応可否")
+            "allow_far": st.column_config.CheckboxColumn("遠方対応可否"),
+            "active": st.column_config.CheckboxColumn("有効（参加中）")
         })
         if st.button("💾 チームマスタを保存"):
             errors = validate_master_names(edited_teams_df, "team", "チーム名")
