@@ -75,6 +75,7 @@ DEFAULT_SETTINGS = {
     "season_year": str(datetime.now().year),
     "max_games_per_month": "2",
     "target_month": "",  # 空なら「翌月」を対象月とする
+    "ranking_order": "win_pct,wins,goal_diff,h2h",
 }
 
 def normalize_int_str(value):
@@ -463,32 +464,60 @@ def calculate_standings(teams, matches):
             stats[team]['win_pct'] = 0.0
         stats[team]['goal_diff'] = stats[team]['goals_for'] - stats[team]['goals_against']
 
-    # 一次ソート（勝率 -> 勝ち数 -> 得失点差）
-    sorted_teams = sorted(
-        teams,
-        key=lambda t: (stats[t]['win_pct'], stats[t]['wins'], stats[t]['goal_diff']),
-        reverse=True
-    )
-    
-    # 同率グループの特定と直接対決（H2H）による決定
-    def get_group_key(t):
-        return (stats[t]['win_pct'], stats[t]['wins'], stats[t]['goal_diff'])
-    
-    from collections import defaultdict
-    groups = defaultdict(list)
-    for t in sorted_teams:
-        groups[get_group_key(t)].append(t)
-        
-    final_sorted_teams = []
-    sorted_group_keys = sorted(groups.keys(), reverse=True)
-    for g_key in sorted_group_keys:
-        group = groups[g_key]
-        if len(group) == 1:
-            final_sorted_teams.append(group[0])
+    # 順位決定の優先順位（シーズン設定で変更可能）
+    ranking_order = [c.strip() for c in str(SETTINGS.get("ranking_order", "win_pct,wins,goal_diff,h2h")).split(",") if c.strip()]
+
+    def criterion_value(team, criterion):
+        if criterion == "goals_against":
+            return -stats[team]["goals_against"]
+        if criterion == "losses":
+            return -stats[team]["losses"]
+        return stats[team].get(criterion, 0)
+
+    def h2h_value(group, team):
+        wins = losses = goals_for = goals_against = 0
+        for m in matches:
+            if not m["played"] or m["team1"] not in group or m["team2"] not in group:
+                continue
+            if m["team1"] == team:
+                goals_for += m["score1"]
+                goals_against += m["score2"]
+                if m["winner"] == team:
+                    wins += 1
+                elif m["winner"] is not None:
+                    losses += 1
+            elif m["team2"] == team:
+                goals_for += m["score2"]
+                goals_against += m["score1"]
+                if m["winner"] == team:
+                    wins += 1
+                elif m["winner"] is not None:
+                    losses += 1
+        win_pct = wins / (wins + losses) if wins + losses > 0 else 0.0
+        return (win_pct, wins, goals_for - goals_against)
+
+    def sort_by_criteria(group, criteria):
+        if len(group) <= 1 or not criteria:
+            return list(group)
+        criterion, rest = criteria[0], criteria[1:]
+        if criterion == "h2h":
+            key_fn = lambda t: h2h_value(set(group), t)
         else:
-            resolved_group = resolve_head_to_head(group, matches)
-            final_sorted_teams.extend(resolved_group)
-            
+            key_fn = lambda t: criterion_value(t, criterion)
+        ordered = sorted(group, key=key_fn, reverse=True)
+        result = []
+        current = [ordered[0]]
+        for team in ordered[1:]:
+            if key_fn(team) == key_fn(current[0]):
+                current.append(team)
+            else:
+                result.extend(sort_by_criteria(current, rest))
+                current = [team]
+        result.extend(sort_by_criteria(current, rest))
+        return result
+
+    final_sorted_teams = sort_by_criteria(list(teams), ranking_order)
+
     standings = []
     for idx, team in enumerate(final_sorted_teams):
         t_stats = stats[team].copy()
@@ -1439,7 +1468,6 @@ with tab4:
         league_df = standings_display_df[standings_display_df['リーグ'] == selected_league].copy()
         
         # 順位をフィルタリング後のデータに合わせて再採番
-        league_df = league_df.sort_values(by=['勝率', '勝', '得失点差'], ascending=False)
         league_df['順位'] = range(1, len(league_df) + 1)
         
         st.dataframe(
@@ -1863,6 +1891,23 @@ with tab6:
             "対象月（YYYY-MM、空欄なら翌月を自動対象）",
             value=SETTINGS.get("target_month", ""),
         )
+        st.markdown("**🏆 順位決定の優先順位**")
+        ranking_labels = {
+            "win_pct": "勝率", "wins": "勝ち数", "goal_diff": "得失点差",
+            "goals_for": "総得点", "goals_against": "失点の少なさ",
+            "losses": "負け数の少なさ", "draws": "引き分け数", "h2h": "直接対決",
+        }
+        current_ranking = [c for c in str(SETTINGS.get("ranking_order", "")).split(",") if c in ranking_labels]
+        ranking_inputs = []
+        for priority in range(1, 6):
+            options = ["なし"] + list(ranking_labels.values())
+            default_label = ranking_labels[current_ranking[priority - 1]] if priority - 1 < len(current_ranking) else "なし"
+            selected = st.selectbox(
+                f"優先{priority}", options, index=options.index(default_label),
+                key=f"ranking_priority_{priority}",
+            )
+            if selected != "なし":
+                ranking_inputs.append([k for k, v in ranking_labels.items() if v == selected][0])
         if st.button("💾 シーズン設定を保存", type="primary"):
             errors = []
             if not season_year_input.strip().isdigit():
@@ -1881,6 +1926,7 @@ with tab6:
                 new_settings["season_year"] = season_year_input.strip()
                 new_settings["max_games_per_month"] = str(int(max_games_input))
                 new_settings["target_month"] = tm
+                new_settings["ranking_order"] = ",".join(dict.fromkeys(ranking_inputs)) or "win_pct,wins,goal_diff,h2h"
                 save_settings(new_settings)
                 st.cache_data.clear()
                 log_operation("シーズン設定保存", f"対象年={season_year_input.strip()}, 月間最大={max_games_input}, 対象月={tm or '自動'}")
