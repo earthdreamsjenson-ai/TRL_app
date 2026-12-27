@@ -154,16 +154,17 @@ def list_backups():
 
 def delete_backup(prefix):
     """指定バックアップのシート群と backup_index の記録を削除する"""
+    # 先に backup_index のレコードを消す（通常接続の読み書きは実績があるため）。
+    # これで一覧からは確実に消える。シート削除に失敗しても孤立シートが残るだけ。
+    index_df = conn.read(worksheet="backup_index", ttl=0)
+    if index_df is not None and "prefix" in index_df.columns:
+        index_df = index_df[index_df["prefix"].astype(str).str.strip() != prefix]
+        conn.update(worksheet="backup_index", data=index_df)
     titles = [f"{prefix}_{sheet_name}" for sheet_name in CORE_SHEETS + ["settings"]]
     # st.connection のラッパー経由ではカスタムメソッドが使えないため、
     # 接続クラスを直接インスタンス化して呼ぶ
     direct_conn = GSheetsConnection("gsheets")
     deleted = direct_conn.delete_worksheets(titles)
-    # backup_index の記録も消す。キャッシュの影響を避けるため直接接続で読み書きする
-    index_df = direct_conn.read(worksheet="backup_index", ttl=0)
-    if index_df is not None and "prefix" in index_df.columns:
-        index_df = index_df[index_df["prefix"].astype(str).str.strip() != prefix]
-        direct_conn.update(worksheet="backup_index", data=index_df)
     return deleted
 
 def _delete_backup_callback(prefix):
@@ -1569,7 +1570,7 @@ with tab6:
         except Exception as e:
             backups = []
             st.error(f"バックアップ一覧の取得に失敗しました: {e}")
-        flash = st.session_state.pop("backup_flash", None)
+        flash = st.session_state.get("backup_flash", None)
         if flash:
             st.success(flash)
         if not backups:
@@ -1598,3 +1599,9 @@ with tab6:
                 on_click=_delete_backup_callback,
                 args=(delete_target,),
             )
+            if flash:
+                if "失敗" in flash:
+                    st.error(flash)
+                else:
+                    st.success(flash)
+                st.session_state.pop("backup_flash", None)
