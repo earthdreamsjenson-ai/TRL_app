@@ -6,6 +6,12 @@ from datetime import datetime, timedelta
 import io
 import hmac
 from collections import Counter
+from zoneinfo import ZoneInfo
+
+JST = ZoneInfo("Asia/Tokyo")
+
+def now_jst():
+    return datetime.now(JST)
 
 st.set_page_config(page_title="TRL日程管理", layout="wide")
 st.title("⚾ TRL日程管理")
@@ -109,7 +115,7 @@ def current_dataframes():
 def create_backup(prefix=None):
     """全シートを backup_YYYYMMDD_HHMMSS_<sheet> としてコピーし、prefixを返す"""
     if prefix is None:
-        prefix = "backup_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+        prefix = "backup_" + now_jst().strftime("%Y%m%d_%H%M%S")
     for sheet_name, df in current_dataframes().items():
         conn.update(worksheet=f"{prefix}_{sheet_name}", data=df.copy())
     try:
@@ -129,7 +135,7 @@ def create_backup(prefix=None):
     if prefix not in index_df["prefix"].astype(str).tolist():
         index_df = pd.concat(
             [index_df, pd.DataFrame([{"prefix": prefix,
-                                      "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}])],
+                                      "created_at": now_jst().strftime("%Y-%m-%d %H:%M:%S")}])],
             ignore_index=True,
         )
         conn.update(worksheet="backup_index", data=index_df)
@@ -145,6 +151,22 @@ def list_backups():
         return []
     prefixes = [str(v).strip() for v in index_df["prefix"].tolist() if str(v).strip()]
     return sorted(set(prefixes), reverse=True)
+
+def delete_backup(prefix):
+    """指定バックアップのシート群と backup_index の記録を削除する"""
+    titles = [f"{prefix}_{sheet_name}" for sheet_name in CORE_SHEETS + ["settings"]]
+    # st.connection のラッパー経由ではカスタムメソッドが使えないため、
+    # 接続クラスを直接インスタンス化して呼ぶ
+    direct_conn = GSheetsConnection("gsheets")
+    deleted = direct_conn.delete_worksheets(titles)
+    try:
+        index_df = conn.read(worksheet="backup_index", ttl=0)
+        if index_df is not None and "prefix" in index_df.columns:
+            index_df = index_df[index_df["prefix"].astype(str) != prefix]
+            conn.update(worksheet="backup_index", data=index_df)
+    except Exception:
+        pass
+    return deleted
 
 def restore_backup(prefix):
     """指定バックアップから全シートを復元する。復元前に現状を自動バックアップする。"""
@@ -1523,7 +1545,7 @@ with tab6:
 
     with m_tab5:
         st.subheader("💾 バックアップ／復元")
-        st.caption("全シートを backup_日時_シート名 として同じスプレッドシート内にコピーします。")
+        st.caption("全シートを backup_日時（日本時間）_シート名 として同じスプレッドシート内にコピーします。")
         if st.button("📸 今すぐバックアップを作成", type="primary"):
             with st.spinner("バックアップを作成中..."):
                 prefix = create_backup()
@@ -1548,4 +1570,21 @@ with tab6:
                     safety_prefix, restored = restore_backup(selected_backup)
                 st.cache_data.clear()
                 st.success(f"復元しました（{', '.join(restored)}）。復元前の状態は {safety_prefix} に保存されています。")
+                st.rerun()
+
+            st.markdown("---")
+            st.subheader("🗑️ バックアップの削除")
+            delete_target = st.selectbox("削除するバックアップを選択", backups, key="delete_backup_select")
+            confirm_delete_backup = st.checkbox(
+                f"{delete_target} を削除することに同意します（元に戻せません）。",
+                key="confirm_delete_backup",
+            )
+            if st.button("🗑️ 選択したバックアップを削除", disabled=not confirm_delete_backup):
+                with st.spinner("削除中..."):
+                    try:
+                        deleted = delete_backup(delete_target)
+                        st.cache_data.clear()
+                        st.success(f"削除しました（{len(deleted)}シート）。")
+                    except Exception as e:
+                        st.error(f"削除に失敗しました: {e}")
                 st.rerun()
